@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Play,
   Sparkles,
@@ -10,6 +10,8 @@ import {
   Vibrate,
   Trophy,
   RotateCcw,
+  HelpCircle,
+  Download,
 } from 'lucide-react';
 import { MetaSave, RunState } from '../types/pokemon';
 import { BIOMES } from '../data/biomes';
@@ -25,6 +27,7 @@ interface TitleScreenProps {
   onOpenGacha: () => void;
   onOpenPokedex: () => void;
   onOpenBackup: () => void;
+  onOpenGuide: () => void;
   onToggleMute: () => void;
   onToggleHaptics: () => void;
   onToggleLowHpBeep: () => void;
@@ -38,6 +41,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onOpenGacha,
   onOpenPokedex,
   onOpenBackup,
+  onOpenGuide,
   onToggleMute,
   onToggleHaptics,
   onToggleLowHpBeep,
@@ -51,6 +55,16 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   ];
 
   const [selectedIdx, setSelectedIdx] = useState(0);
+  const [installPrompt, setInstallPrompt] = useState<{ prompt: () => Promise<void> } | null>(null);
+
+  useEffect(() => {
+    const handler = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as unknown as { prompt: () => Promise<void> });
+    };
+    window.addEventListener('beforeinstallprompt', handler);
+    return () => window.removeEventListener('beforeinstallprompt', handler);
+  }, []);
 
   useKeyboardNav({
     onUp: () => {
@@ -70,9 +84,17 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const activeBiome = activeRun ? BIOMES[activeRun.biomeId] : null;
 
   return (
-    <div className="h-[100dvh] w-full flex flex-col justify-between bg-gradient-to-b from-slate-950 via-indigo-950/80 to-slate-950 safe-top safe-bottom safe-x overflow-y-auto">
+    <div className="relative h-[100dvh] w-full flex flex-col justify-between bg-slate-950 safe-top safe-bottom safe-x overflow-y-auto">
+      {/* Atmospheric pixel-art background behind title */}
+      <img
+        src="./backgrounds/space.jpg"
+        alt=""
+        className="fixed inset-0 w-full h-full object-cover opacity-35 pixelated pointer-events-none select-none"
+      />
+      <div className="fixed inset-0 bg-gradient-to-b from-slate-950/75 via-indigo-950/65 to-slate-950/95 pointer-events-none" />
+
       {/* Top Bar: Stats + Audio / Haptics toggles */}
-      <div className="w-full max-w-4xl mx-auto flex items-center justify-between gap-2 px-2 py-2 shrink-0">
+      <div className="relative z-10 w-full max-w-4xl mx-auto flex items-center justify-between gap-2 px-2 py-2 shrink-0">
         <div className="flex items-center gap-2 text-[11px] font-pixel text-slate-300">
           <Trophy className="w-4 h-4 text-amber-400" />
           <span>Best Classic: W{meta.highestWaveClassic}</span>
@@ -120,7 +142,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       </div>
 
       {/* Main Center Hero */}
-      <div className="w-full max-w-xl mx-auto px-3 py-2 flex flex-col items-center gap-4 my-auto">
+      <div className="relative z-10 w-full max-w-xl mx-auto px-3 py-2 flex flex-col items-center gap-4 my-auto">
         {/* Title Logo + Animated Mascots */}
         <div className="text-center space-y-2">
           <div className="flex items-center justify-center gap-4 mb-1">
@@ -197,14 +219,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             START NEW RUN
           </button>
 
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             <button
               onClick={() => {
                 audio.unlock();
                 audio.playConfirm();
                 onOpenGacha();
               }}
-              className="pixel-btn flex flex-col items-center justify-center gap-1 bg-slate-900 hover:bg-slate-800 border-2 border-fuchsia-500/60 rounded-lg p-2 text-fuchsia-200"
+              className="pixel-btn flex flex-col items-center justify-center gap-1 bg-slate-900/90 hover:bg-slate-800 border-2 border-fuchsia-500/60 rounded-lg p-2 text-fuchsia-200"
             >
               <Egg className="w-5 h-5 text-fuchsia-400" />
               <span className="font-pixel text-[10px]">EGG GACHA</span>
@@ -217,7 +239,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 audio.playConfirm();
                 onOpenPokedex();
               }}
-              className="pixel-btn flex flex-col items-center justify-center gap-1 bg-slate-900 hover:bg-slate-800 border-2 border-sky-500/60 rounded-lg p-2 text-sky-200"
+              className="pixel-btn flex flex-col items-center justify-center gap-1 bg-slate-900/90 hover:bg-slate-800 border-2 border-sky-500/60 rounded-lg p-2 text-sky-200"
             >
               <BookOpen className="w-5 h-5 text-sky-400" />
               <span className="font-pixel text-[10px]">POKÉDEX</span>
@@ -230,20 +252,47 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               onClick={() => {
                 audio.unlock();
                 audio.playConfirm();
+                onOpenGuide();
+              }}
+              className="pixel-btn flex flex-col items-center justify-center gap-1 bg-slate-900/90 hover:bg-slate-800 border-2 border-amber-500/60 rounded-lg p-2 text-amber-200"
+            >
+              <HelpCircle className="w-5 h-5 text-amber-400" />
+              <span className="font-pixel text-[10px]">FORMS & GUIDE</span>
+              <span className="text-[10px] text-slate-400">14 Variants</span>
+            </button>
+
+            <button
+              onClick={() => {
+                audio.unlock();
+                audio.playConfirm();
                 onOpenBackup();
               }}
-              className="pixel-btn flex flex-col items-center justify-center gap-1 bg-slate-900 hover:bg-slate-800 border-2 border-emerald-500/60 rounded-lg p-2 text-emerald-200"
+              className="pixel-btn flex flex-col items-center justify-center gap-1 bg-slate-900/90 hover:bg-slate-800 border-2 border-emerald-500/60 rounded-lg p-2 text-emerald-200"
             >
               <FileJson className="w-5 h-5 text-emerald-400" />
               <span className="font-pixel text-[10px]">SAVE SYNC</span>
               <span className="text-[10px] text-slate-400">Win ⇄ Android</span>
             </button>
           </div>
+
+          {installPrompt && (
+            <button
+              onClick={async () => {
+                audio.playConfirm();
+                await installPrompt.prompt();
+                setInstallPrompt(null);
+              }}
+              className="pixel-btn w-full flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-500 text-white font-pixel text-xs rounded-lg border-2 border-indigo-300"
+            >
+              <Download className="w-4 h-4" />
+              INSTALL ROGUEMON APP (WINDOWS / ANDROID)
+            </button>
+          )}
         </div>
       </div>
 
       {/* Footer Hints */}
-      <div className="w-full text-center text-[10px] text-slate-500 py-2 shrink-0 px-3">
+      <div className="relative z-10 w-full text-center text-[10px] text-slate-400 py-2 shrink-0 px-3">
         <span className="hidden md:inline">
           Keyboard: Arrow Keys / WASD to navigate · Enter / Z / Space to confirm · Esc / X to back ·{' '}
         </span>

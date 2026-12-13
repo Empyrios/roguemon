@@ -41,6 +41,7 @@ import { EvolutionModal, MoveLearnModal } from './components/ProgressionModals';
 import { EggGachaModal } from './components/EggGachaModal';
 import { PokedexModal } from './components/PokedexModal';
 import { SaveBackupModal } from './components/SaveBackupModal';
+import { GuideModal } from './components/GuideModal';
 import { SpriteImage } from './components/SpriteImage';
 
 type Screen = 'title' | 'draft' | 'run';
@@ -54,6 +55,7 @@ export const App: React.FC = () => {
   const [showGacha, setShowGacha] = useState(false);
   const [showPokedex, setShowPokedex] = useState(false);
   const [showBackup, setShowBackup] = useState(false);
+  const [showGuide, setShowGuide] = useState(false);
 
   // Battle playback & post-turn resolution state
   const [pendingEvents, setPendingEvents] = useState<BattleEvent[]>([]);
@@ -347,6 +349,7 @@ export const App: React.FC = () => {
           onOpenGacha={() => setShowGacha(true)}
           onOpenPokedex={() => setShowPokedex(true)}
           onOpenBackup={() => setShowBackup(true)}
+          onOpenGuide={() => setShowGuide(true)}
           onToggleMute={() => updateSettings({ muted: !meta.settings.muted })}
           onToggleHaptics={() => updateSettings({ haptics: !meta.settings.haptics })}
           onToggleLowHpBeep={() => updateSettings({ lowHpBeep: !meta.settings.lowHpBeep })}
@@ -493,6 +496,7 @@ export const App: React.FC = () => {
           onClose={() => setShowBackup(false)}
         />
       )}
+      {showGuide && <GuideModal onClose={() => setShowGuide(false)} />}
     </div>
   );
 };
