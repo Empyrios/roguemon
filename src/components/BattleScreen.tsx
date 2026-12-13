@@ -1,0 +1,1003 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import {
+  Swords,
+  CircleDot,
+  Users,
+  Footprints,
+  Info,
+  Volume2,
+  VolumeX,
+  Pause,
+  FastForward,
+  Sparkles,
+  Shield,
+  FileJson,
+  Home,
+  X,
+} from 'lucide-react';
+import {
+  BattleAction,
+  BattleEvent,
+  MetaSave,
+  MoveDef,
+  PokemonInstance,
+  RunState,
+} from '../types/pokemon';
+import { BIOMES } from '../data/biomes';
+import { getSpecies } from '../data/species';
+import { getMove } from '../data/moves';
+import { getItem } from '../data/items';
+import { getCustomForm } from '../data/customForms';
+import { getEffectivenessLabel, getTypeEffectiveness, TYPE_COLORS } from '../data/typesChart';
+import { expForLevel, getEffectiveTypes } from '../engine/stats';
+import { SpriteImage } from './SpriteImage';
+import { TypeBadge } from './TypeBadge';
+import { BattleBackdrop, BattlePad } from './BattleBackdrop';
+import { MoveInspectModal, PokemonInspectModal } from './InspectModal';
+import { audio } from '../services/audio';
+import { haptics } from '../services/haptics';
+import { useKeyboardNav } from '../hooks/useKeyboardNav';
+
+type BattleMenuTab = 'fight' | 'ball' | 'party' | 'run';
+
+interface FloatingHitText {
+  id: number;
+  side: 'player' | 'enemy';
+  text: string;
+  color: string;
+}
+
+interface BattleScreenProps {
+  run: RunState;
+  meta: MetaSave;
+  pendingEvents: BattleEvent[];
+  requiresForcedSwitch: boolean;
+  onAction: (action: BattleAction) => void;
+  onEventsFinished: () => void;
+  onToggleMute: () => void;
+  onToggleSpeed: () => void;
+  onOpenBackup: () => void;
+  onReturnToTitle: () => void;
+}
+
+export const BattleScreen: React.FC<BattleScreenProps> = ({
+  run,
+  meta,
+  pendingEvents,
+  requiresForcedSwitch,
+  onAction,
+  onEventsFinished,
+  onToggleMute,
+  onToggleSpeed,
+  onOpenBackup,
+  onReturnToTitle,
+}) => {
+  const [tab, setTab] = useState<BattleMenuTab>('fight');
+  const [selectedMoveIdx, setSelectedMoveIdx] = useState(0);
+  const [pauseOpen, setPauseOpen] = useState(false);
+  const [inspectMon, setInspectMon] = useState<{ mon: PokemonInstance; label: string } | null>(null);
+  const [inspectMove, setInspectMove] = useState<{ move: MoveDef; pp: number; maxPp: number } | null>(null);
+
+  // Visual playback state driven sequentially by BattleEvent[]
+  const [isAnimating, setIsAnimating] = useState(false);
+  const [logText, setLogText] = useState('');
+  const [playerLunge, setPlayerLunge] = useState(false);
+  const [enemyLunge, setEnemyLunge] = useState(false);
+  const [playerHit, setPlayerHit] = useState(false);
+  const [enemyHit, setEnemyHit] = useState(false);
+  const [screenShake, setScreenShake] = useState(false);
+  const [floatingTexts, setFloatingTexts] = useState<FloatingHitText[]>([]);
+  const [ballAnim, setBallAnim] = useState<{ active: boolean; shakes: number; caught: boolean } | null>(null);
+  const floatIdRef = useRef(1);
+
+  const biome = BIOMES[run.biomeId];
+  const player = run.party[run.activePartyIndex] ?? run.party[0];
+  const enemy = run.encounter.enemies[run.encounter.activeEnemyIndex] ?? run.encounter.enemies[0];
+  const playerSp = getSpecies(player.speciesId);
+  const enemySp = getSpecies(enemy.speciesId);
+  const playerForm = getCustomForm(player.customFormId);
+  const enemyForm = getCustomForm(enemy.customFormId);
+  const enemyTypes = getEffectiveTypes(enemy);
+  const playerDisplayName = playerForm ? `${playerForm.name} ${playerSp.name}` : playerSp.name;
+  const enemyDisplayName = enemyForm ? `${enemyForm.name} ${enemySp.name}` : enemySp.name;
+
+  // Force switch tab if active Pokémon fainted
+  useEffect(() => {
+    if (requiresForcedSwitch && !isAnimating) {
+      setTab('party');
+      setLogText(`Choose your next Pokémon!`);
+    }
+  }, [requiresForcedSwitch, isAnimating]);
+
+  // Set opening wave message when idle and empty
+  useEffect(() => {
+    if (pendingEvents.length === 0 && !isAnimating) {
+      if (run.encounter.type === 'trainer') {
+        setLogText(`${run.encounter.trainerTitle} ${run.encounter.trainerName} challenges you!`);
+      } else if (run.encounter.type === 'boss') {
+        setLogText(`A Boss ${enemyDisplayName} appeared! Break its shields!`);
+      } else {
+        setLogText(`A wild ${enemyDisplayName} appeared! What will ${playerDisplayName} do?`);
+      }
+    }
+  }, [run.wave, run.encounter.activeEnemyIndex]);
+
+  // Low-HP beep management
+  useEffect(() => {
+    const lowHp = player.hp > 0 && player.hp / Math.max(1, player.maxHp) <= 0.22;
+    audio.setLowHpBeep(meta.settings.lowHpBeep && lowHp && !pauseOpen);
+    return () => audio.stopLowHpBeep();
+  }, [player.hp, player.maxHp, meta.settings.lowHpBeep, pauseOpen]);
+
+  // Sequential BattleEvent animation queue consumer
+  useEffect(() => {
+    if (pendingEvents.length === 0) return;
+    let cancelled = false;
+    setIsAnimating(true);
+
+    const speedDiv = meta.settings.battleSpeed === 2 ? 0.55 : 1;
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, Math.max(60, ms * speedDiv)));
+
+    const pushFloat = (side: 'player' | 'enemy', text: string, color: string) => {
+      const id = ++floatIdRef.current;
+      setFloatingTexts((prev) => [...prev, { id, side, text, color }]);
+      setTimeout(() => {
+        setFloatingTexts((prev) => prev.filter((f) => f.id !== id));
+      }, 900);
+    };
+
+    (async () => {
+      for (const ev of pendingEvents) {
+        if (cancelled) return;
+
+        switch (ev.type) {
+          case 'MESSAGE':
+            setLogText(ev.text);
+            await wait(520);
+            break;
+
+          case 'MOVE_USED':
+            setLogText(`${ev.side === 'player' ? playerSp.name : enemySp.name} used ${ev.moveName}!`);
+            if (ev.side === 'player') {
+              setPlayerLunge(true);
+              await wait(200);
+              setPlayerLunge(false);
+            } else {
+              setEnemyLunge(true);
+              await wait(200);
+              setEnemyLunge(false);
+            }
+            break;
+
+          case 'DAMAGE': {
+            if (ev.effectiveness >= 2 || ev.isCrit) {
+              audio.playSuperEffective();
+              haptics.superEffective();
+              setScreenShake(true);
+              setTimeout(() => setScreenShake(false), 260);
+            } else if (ev.effectiveness < 1) {
+              audio.playNotVeryEffective();
+              haptics.hit();
+            } else {
+              audio.playHit();
+              haptics.hit();
+            }
+
+            if (ev.targetSide === 'enemy') {
+              setEnemyHit(true);
+              setTimeout(() => setEnemyHit(false), 260);
+            } else {
+              setPlayerHit(true);
+              setTimeout(() => setPlayerHit(false), 260);
+            }
+
+            const tag = ev.shieldBroken
+              ? `-${ev.amount} SHIELD!`
+              : ev.isCrit
+                ? `-${ev.amount} CRIT!`
+                : `-${ev.amount}`;
+            const color =
+              ev.effectiveness >= 2 || ev.isCrit
+                ? 'text-amber-300'
+                : ev.effectiveness < 1
+                  ? 'text-slate-300'
+                  : 'text-rose-400';
+            pushFloat(ev.targetSide, tag, color);
+            await wait(420);
+            break;
+          }
+
+          case 'HEAL':
+            audio.playHeal();
+            pushFloat(ev.targetSide, `+${ev.amount} HP`, 'text-emerald-300');
+            await wait(320);
+            break;
+
+          case 'STAT_STAGE':
+            if (ev.delta > 0) {
+              audio.playStatUp();
+              pushFloat(ev.targetSide, `▲ ${ev.stat.toUpperCase()} +${ev.delta}`, 'text-sky-300');
+            } else {
+              audio.playStatDown();
+              pushFloat(ev.targetSide, `▼ ${ev.stat.toUpperCase()} ${ev.delta}`, 'text-orange-300');
+            }
+            await wait(320);
+            break;
+
+          case 'STATUS_APPLIED':
+            audio.playStatus();
+            pushFloat(ev.targetSide, ev.status.toUpperCase(), 'text-fuchsia-300');
+            await wait(320);
+            break;
+
+          case 'BALL_THROW':
+            audio.playBallThrow();
+            setBallAnim({ active: true, shakes: 0, caught: false });
+            await wait(450);
+            break;
+
+          case 'BALL_SHAKE':
+            audio.playBallShake();
+            haptics.ballShake();
+            setBallAnim({ active: true, shakes: ev.shakeNumber, caught: false });
+            await wait(520);
+            break;
+
+          case 'CAUGHT':
+            audio.playBallCatch();
+            haptics.caught();
+            setBallAnim({ active: true, shakes: 3, caught: true });
+            await wait(750);
+            setBallAnim(null);
+            break;
+
+          case 'BALL_BROKE_FREE':
+            audio.playCancel();
+            setBallAnim(null);
+            await wait(300);
+            break;
+
+          case 'FAINT':
+            audio.playFaint();
+            await wait(450);
+            break;
+
+          case 'LEVEL_UP':
+            audio.playLevelUp();
+            haptics.levelUp();
+            pushFloat('player', `LV. ${ev.newLevel}!`, 'text-amber-300');
+            await wait(500);
+            break;
+
+          case 'VICTORY':
+            audio.playVictory();
+            await wait(500);
+            break;
+
+          default:
+            break;
+        }
+      }
+
+      if (!cancelled) {
+        setIsAnimating(false);
+        onEventsFinished();
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingEvents]);
+
+  // Keyboard navigation for Windows desktop
+  useKeyboardNav({
+    enabled: !isAnimating && !pauseOpen && !inspectMon && !inspectMove,
+    onLeft: () => {
+      if (tab === 'fight') {
+        audio.playBlip();
+        setSelectedMoveIdx((i) => (i % 2 === 1 ? i - 1 : Math.min(player.moves.length - 1, i + 1)));
+      }
+    },
+    onRight: () => {
+      if (tab === 'fight') {
+        audio.playBlip();
+        setSelectedMoveIdx((i) => (i % 2 === 0 && i + 1 < player.moves.length ? i + 1 : i - (i % 2)));
+      }
+    },
+    onUp: () => {
+      if (tab === 'fight') {
+        audio.playBlip();
+        setSelectedMoveIdx((i) => (i >= 2 ? i - 2 : i));
+      }
+    },
+    onDown: () => {
+      if (tab === 'fight') {
+        audio.playBlip();
+        setSelectedMoveIdx((i) => (i + 2 < player.moves.length ? i + 2 : i));
+      }
+    },
+    onConfirm: () => {
+      if (tab === 'fight' && !requiresForcedSwitch) {
+        const slot = player.moves[selectedMoveIdx];
+        if (slot && slot.pp > 0) {
+          audio.unlock();
+          audio.playConfirm();
+          onAction({ type: 'MOVE', moveIndex: selectedMoveIdx });
+        }
+      }
+    },
+    onBack: () => {
+      if (tab !== 'fight' && !requiresForcedSwitch) {
+        audio.playCancel();
+        setTab('fight');
+      }
+    },
+  });
+
+  const playerHpPct = Math.max(0, Math.min(100, (player.hp / Math.max(1, player.maxHp)) * 100));
+  const enemyHpPct = Math.max(0, Math.min(100, (enemy.hp / Math.max(1, enemy.maxHp)) * 100));
+  const prevLvExp = expForLevel(player.level);
+  const nextLvExp = expForLevel(player.level + 1);
+  const expPct =
+    player.level >= run.levelCap
+      ? 100
+      : Math.max(0, Math.min(100, ((player.exp - prevLvExp) / Math.max(1, nextLvExp - prevLvExp)) * 100));
+
+  const hpBarColor = (pct: number) =>
+    pct > 50 ? 'bg-emerald-400' : pct > 22 ? 'bg-amber-400' : 'bg-rose-500';
+
+  const ballIds = ['poke_ball', 'great_ball', 'ultra_ball', 'master_ball'] as const;
+
+  return (
+    <div className="h-[100dvh] w-full flex flex-col bg-slate-950 safe-top safe-bottom safe-x overflow-hidden select-none">
+      {/* Compact Top Wave Header */}
+      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-slate-900/95 border-b border-slate-800 shrink-0 z-20">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="font-pixel text-[11px] sm:text-xs bg-amber-500 text-slate-950 px-2 py-0.5 rounded-sm shrink-0">
+            W{run.wave}
+          </span>
+          <div className="min-w-0">
+            <div className="font-pixel text-[11px] sm:text-xs text-white truncate">
+              {biome.name} <span className="text-slate-400">({run.biomeWave}/10)</span>
+            </div>
+            <div className="text-[10px] text-slate-400 flex items-center gap-2">
+              <span>Cap Lv.{run.levelCap}</span>
+              <span className="text-amber-300 font-mono">{run.gold}G</span>
+              {run.lureWavesRemaining > 0 && (
+                <span className="text-cyan-300">🧲{run.lureWavesRemaining}w</span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            onClick={() => {
+              audio.unlock();
+              audio.playBlip();
+              onToggleSpeed();
+            }}
+            className={`min-h-[38px] px-2 rounded border font-pixel text-[10px] flex items-center gap-1 ${
+              meta.settings.battleSpeed === 2
+                ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                : 'bg-slate-800 border-slate-700 text-slate-300'
+            }`}
+            title="Battle Speed"
+          >
+            <FastForward className="w-3.5 h-3.5" />
+            {meta.settings.battleSpeed}x
+          </button>
+          <button
+            onClick={() => {
+              audio.unlock();
+              onToggleMute();
+            }}
+            className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded border bg-slate-800 border-slate-700 text-amber-300"
+            title="Mute / Unmute"
+          >
+            {meta.settings.muted ? <VolumeX className="w-4 h-4 text-slate-500" /> : <Volume2 className="w-4 h-4" />}
+          </button>
+          <button
+            onClick={() => {
+              audio.playBlip();
+              setPauseOpen(true);
+            }}
+            className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded border bg-slate-800 border-slate-700 text-slate-200"
+            title="Pause Menu"
+          >
+            <Pause className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Main Responsive Layout: Portrait = Stacked (Top Stage / Bottom Controls); Landscape/Desktop = Widescreen */}
+      <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+        {/* === BATTLE STAGE === */}
+        <motion.div
+          animate={screenShake ? { x: [-6, 6, -4, 4, 0] } : { x: 0 }}
+          transition={{ duration: 0.25 }}
+          className="relative flex-1 min-h-[46%] lg:min-h-0 overflow-hidden flex flex-col justify-between p-2.5 sm:p-4"
+        >
+          {/* Authentic GBA/DS Layered Biome Background */}
+          <BattleBackdrop biomeId={run.biomeId} />
+          {/* Trainer Party Pips (if trainer battle) */}
+          {run.encounter.type === 'trainer' && (
+            <div className="absolute top-2 right-2.5 z-10 flex items-center gap-1 bg-slate-950/75 border border-slate-700 px-2 py-1 rounded text-[10px] font-pixel text-amber-300">
+              <span>{run.encounter.trainerTitle} {run.encounter.trainerName}</span>
+              <div className="flex gap-1 ml-1">
+                {run.encounter.enemies.map((e) => (
+                  <span
+                    key={e.uid}
+                    className={`w-2.5 h-2.5 rounded-full border ${
+                      e.hp > 0 ? 'bg-rose-500 border-rose-200' : 'bg-slate-700 border-slate-500'
+                    }`}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* ENEMY HUD PLATE (Top-Left, angled PokéRogue style) */}
+          <div className="z-10 max-w-[270px] sm:max-w-[310px] w-[72%]">
+            <div className="hud-plate-enemy bg-slate-950/88 border-l-4 border-y-2 border-r-2 border-rose-500/80 pl-2.5 pr-5 py-2 shadow-lg">
+              <div className="flex items-center justify-between gap-1">
+                <div className="flex items-center gap-1 min-w-0">
+                  <span className="font-pixel text-xs sm:text-sm text-white truncate">{enemyDisplayName}</span>
+                  {enemy.shiny && <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />}
+                  {enemy.isBoss && (
+                    <span className="px-1 py-0.5 bg-rose-600 text-white font-pixel text-[8px] rounded-sm shrink-0">
+                      BOSS
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <span className="font-pixel text-[11px] text-amber-300">Lv.{enemy.level}</span>
+                  <button
+                    onClick={() => setInspectMon({ mon: enemy, label: enemy.isBoss ? 'Biome Boss' : 'Foe' })}
+                    className="p-1 text-slate-300 hover:text-amber-300"
+                    aria-label="Inspect foe"
+                  >
+                    <Info className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Types + Form + Status */}
+              <div className="flex items-center gap-1 mt-0.5 flex-wrap">
+                {enemyForm && (
+                  <span className={`px-1 py-0.5 font-pixel text-[8px] rounded-sm border ${enemyForm.badgeClass}`}>
+                    {enemyForm.badgeText}
+                  </span>
+                )}
+                {enemyTypes.map((t) => (
+                  <TypeBadge key={t} type={t} />
+                ))}
+                {enemy.status && (
+                  <span className="px-1.5 py-0.5 bg-fuchsia-600 text-white font-pixel text-[8px] rounded-sm">
+                    {enemy.status}
+                  </span>
+                )}
+              </div>
+
+              {/* Enemy HP Bar with Boss Multi-Segment Shield Dividers */}
+              <div className="relative mt-1.5 h-3 bg-slate-900 rounded-sm border border-slate-600 overflow-hidden">
+                <motion.div
+                  className={`h-full ${hpBarColor(enemyHpPct)}`}
+                  animate={{ width: `${enemyHpPct}%` }}
+                  transition={{ duration: 0.35 }}
+                />
+                {enemy.isBoss &&
+                  enemy.bossMaxShields &&
+                  Array.from({ length: enemy.bossMaxShields }).map((_, idx) => {
+                    const leftPct = ((idx + 1) / (enemy.bossMaxShields! + 1)) * 100;
+                    return (
+                      <div
+                        key={idx}
+                        className="absolute top-0 bottom-0 w-[2px] bg-slate-950/90"
+                        style={{ left: `${leftPct}%` }}
+                      />
+                    );
+                  })}
+              </div>
+
+              {/* Boss Shield Pips */}
+              {enemy.isBoss && enemy.bossMaxShields ? (
+                <div className="flex items-center gap-1 mt-1 text-[9px] font-pixel text-rose-300">
+                  <Shield className="w-3 h-3" />
+                  <span>
+                    {(enemy.bossShields ?? 0) > 0
+                      ? `${enemy.bossShields} Shield${enemy.bossShields === 1 ? '' : 's'} Active`
+                      : 'Shields Broken — Catchable!'}
+                  </span>
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          {/* SPRITE ARENA (Middle) */}
+          <div className="relative flex-1 flex items-center justify-between px-4 sm:px-10">
+            {/* Player Platform & Back Sprite (Bottom-Left) */}
+            <div className="relative self-end pb-1 sm:pb-3">
+              <BattlePad biomeId={run.biomeId} size="player" />
+              <motion.div
+                key={player.uid}
+                initial={{ x: -50, opacity: 0 }}
+                animate={{
+                  x: playerLunge ? 34 : playerHit ? -14 : 0,
+                  y: playerLunge ? -16 : 0,
+                  opacity: player.hp <= 0 ? 0.15 : playerHit ? 0.5 : 1,
+                }}
+                transition={{ duration: 0.18 }}
+                className="relative z-10 cursor-pointer"
+                onClick={() => setInspectMon({ mon: player, label: 'Your Active Pokémon' })}
+              >
+                <SpriteImage
+                  speciesId={player.speciesId}
+                  variant="back"
+                  shiny={player.shiny}
+                  customFormId={player.customFormId}
+                  className="w-28 h-28 sm:w-40 sm:h-40 drop-shadow-[0_6px_8px_rgba(0,0,0,0.65)]"
+                />
+              </motion.div>
+
+              {/* Floating Damage / Stat Texts for Player */}
+              <AnimatePresence>
+                {floatingTexts
+                  .filter((f) => f.side === 'player')
+                  .map((f) => (
+                    <motion.div
+                      key={f.id}
+                      initial={{ y: 0, opacity: 1, scale: 0.8 }}
+                      animate={{ y: -42, opacity: 0, scale: 1.15 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.85 }}
+                      className={`absolute -top-4 left-1/2 -translate-x-1/2 font-pixel text-xs sm:text-sm whitespace-nowrap drop-shadow-[0_2px_2px_rgba(0,0,0,0.95)] z-30 ${f.color}`}
+                    >
+                      {f.text}
+                    </motion.div>
+                  ))}
+              </AnimatePresence>
+            </div>
+
+            {/* Enemy Platform & Front Sprite (Top-Right) */}
+            <div className="relative self-start pt-1 sm:pt-3">
+              <BattlePad biomeId={run.biomeId} size="enemy" />
+              {ballAnim?.active ? (
+                <motion.div
+                  animate={
+                    ballAnim.caught
+                      ? { scale: [1, 1.25, 1], rotate: 0 }
+                      : { rotate: [0, -24, 24, -16, 16, 0] }
+                  }
+                  transition={{ duration: 0.45 }}
+                  className="w-24 h-24 sm:w-32 sm:h-32 flex flex-col items-center justify-center relative z-20"
+                >
+                  <div className="text-4xl sm:text-5xl drop-shadow-lg">🔴</div>
+                  {ballAnim.caught && (
+                    <div className="font-pixel text-xs text-amber-300 mt-1 flex items-center gap-1">
+                      <Sparkles className="w-4 h-4" /> CAUGHT!
+                    </div>
+                  )}
+                </motion.div>
+              ) : (
+                <motion.div
+                  key={enemy.uid}
+                  initial={{ x: 50, opacity: 0 }}
+                  animate={{
+                    x: enemyLunge ? -34 : enemyHit ? 14 : 0,
+                    y: enemyLunge ? 16 : 0,
+                    opacity: enemy.hp <= 0 ? 0.15 : enemyHit ? 0.5 : 1,
+                  }}
+                  transition={{ duration: 0.18 }}
+                  className="relative z-10 cursor-pointer"
+                  onClick={() => setInspectMon({ mon: enemy, label: enemy.isBoss ? 'Biome Boss' : 'Foe' })}
+                >
+                  <SpriteImage
+                    speciesId={enemy.speciesId}
+                    variant="front"
+                    shiny={enemy.shiny}
+                    customFormId={enemy.customFormId}
+                    className="w-24 h-24 sm:w-36 sm:h-36 drop-shadow-[0_6px_8px_rgba(0,0,0,0.65)]"
+                  />
+                </motion.div>
+              )}
+
+              {/* Floating Damage / Stat Texts for Enemy */}
+              <AnimatePresence>
+                {floatingTexts
+                  .filter((f) => f.side === 'enemy')
+                  .map((f) => (
+                    <motion.div
+                      key={f.id}
+                      initial={{ y: 0, opacity: 1, scale: 0.8 }}
+                      animate={{ y: -42, opacity: 0, scale: 1.15 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.85 }}
+                      className={`absolute -top-4 left-1/2 -translate-x-1/2 font-pixel text-xs sm:text-sm whitespace-nowrap drop-shadow-[0_2px_2px_rgba(0,0,0,0.95)] z-30 ${f.color}`}
+                    >
+                      {f.text}
+                    </motion.div>
+                  ))}
+              </AnimatePresence>
+            </div>
+          </div>
+
+          {/* PLAYER HUD PLATE (Bottom-Right, angled PokéRogue style) */}
+          <div className="z-10 self-end max-w-[285px] sm:max-w-[330px] w-[78%]">
+            <div className="hud-plate-player bg-slate-950/90 border-r-4 border-y-2 border-l-2 border-emerald-400/80 pl-5 pr-2.5 py-2 shadow-lg">
+              <div className="flex items-center justify-between gap-1">
+                <div className="flex items-center gap-1 min-w-0">
+                  <span className="font-pixel text-xs sm:text-sm text-white truncate">{playerDisplayName}</span>
+                  {player.shiny && <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />}
+                  {playerForm && (
+                    <span className={`px-1 py-0.5 font-pixel text-[8px] rounded-sm border shrink-0 ${playerForm.badgeClass}`}>
+                      {playerForm.badgeText}
+                    </span>
+                  )}
+                  {player.status && (
+                    <span className="px-1.5 py-0.5 bg-fuchsia-600 text-white font-pixel text-[8px] rounded-sm shrink-0">
+                      {player.status}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <span className="font-pixel text-[11px] text-emerald-300">Lv.{player.level}</span>
+                  <button
+                    onClick={() => setInspectMon({ mon: player, label: 'Your Active Pokémon' })}
+                    className="p-1 text-slate-300 hover:text-amber-300"
+                    aria-label="Inspect your Pokémon"
+                  >
+                    <Info className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Player HP Bar */}
+              <div className="mt-1 h-3 bg-slate-900 rounded-sm border border-slate-600 overflow-hidden">
+                <motion.div
+                  className={`h-full ${hpBarColor(playerHpPct)}`}
+                  animate={{ width: `${playerHpPct}%` }}
+                  transition={{ duration: 0.35 }}
+                />
+              </div>
+
+              <div className="flex items-center justify-between text-[10px] font-mono text-slate-200 mt-0.5">
+                <div className="flex items-center gap-1 overflow-x-auto">
+                  {player.heldItems.slice(0, 4).map((h) => (
+                    <span key={h.itemId} title={`${getItem(h.itemId).name} x${h.count}`} className="text-[10px]">
+                      {getItem(h.itemId).icon}
+                      {h.count > 1 ? h.count : ''}
+                    </span>
+                  ))}
+                </div>
+                <span>
+                  {player.hp}/{player.maxHp} HP
+                </span>
+              </div>
+
+              {/* XP Bar */}
+              <div className="mt-1 h-1.5 bg-slate-900 rounded-full overflow-hidden">
+                <motion.div
+                  className="h-full bg-sky-400"
+                  animate={{ width: `${expPct}%` }}
+                  transition={{ duration: 0.4 }}
+                />
+              </div>
+            </div>
+          </div>
+        </motion.div>
+
+        {/* === BATTLE CONTROL DECK (Bottom Half on Portrait, Right Panel on Desktop) === */}
+        <div className="lg:w-[420px] xl:w-[460px] bg-slate-900 border-t-2 lg:border-t-0 lg:border-l-2 border-slate-700 flex flex-col shrink-0">
+          {/* Battle Log Dialogue Box */}
+          <div className="px-3 py-2 bg-slate-950 border-b border-slate-800 min-h-[46px] flex items-center justify-between gap-2">
+            <p className="font-pixel text-[11px] sm:text-xs text-slate-100 leading-snug">{logText}</p>
+            {isAnimating && (
+              <span className="text-[10px] font-pixel text-amber-400 animate-pulse shrink-0">...</span>
+            )}
+          </div>
+
+          {/* Action Tabs (Fight / Ball / Pokémon / Run) */}
+          <div className="grid grid-cols-4 gap-1 p-1.5 bg-slate-900 border-b border-slate-800 shrink-0">
+            {[
+              { id: 'fight' as const, label: 'Fight', icon: Swords, color: 'text-rose-400' },
+              { id: 'ball' as const, label: 'Ball', icon: CircleDot, color: 'text-amber-400' },
+              { id: 'party' as const, label: 'Party', icon: Users, color: 'text-emerald-400' },
+              { id: 'run' as const, label: 'Run', icon: Footprints, color: 'text-sky-400' },
+            ].map((t) => {
+              const Icon = t.icon;
+              const disabled = requiresForcedSwitch && t.id !== 'party';
+              return (
+                <button
+                  key={t.id}
+                  disabled={disabled || isAnimating}
+                  onClick={() => {
+                    audio.unlock();
+                    audio.playBlip();
+                    setTab(t.id);
+                  }}
+                  className={`min-h-[44px] flex items-center justify-center gap-1.5 rounded font-pixel text-[11px] border-2 transition ${
+                    tab === t.id
+                      ? 'bg-slate-800 border-amber-400 text-white'
+                      : 'bg-slate-950/70 border-slate-800 text-slate-400 hover:text-slate-200 disabled:opacity-35'
+                  }`}
+                >
+                  <Icon className={`w-4 h-4 ${t.color}`} />
+                  <span>{t.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Active Tab Content */}
+          <div className="p-2 flex-1 overflow-y-auto">
+            {/* FIGHT TAB: 2x2 Move Grid with Real-Time Type Effectiveness Badges & (i) Inspect */}
+            {tab === 'fight' && (
+              <div className="grid grid-cols-2 gap-2">
+                {player.moves.map((slot, idx) => {
+                  const def = getMove(slot.moveId);
+                  const tc = TYPE_COLORS[def.type];
+                  const eff =
+                    def.category !== 'status' ? getTypeEffectiveness(def.type, enemyTypes) : null;
+                  const effBadge = eff !== null ? getEffectivenessLabel(eff) : null;
+                  const isSelected = idx === selectedMoveIdx;
+
+                  return (
+                    <div
+                      key={slot.moveId}
+                      className={`relative rounded-lg border-2 overflow-hidden transition ${
+                        isSelected ? 'ring-2 ring-amber-300 border-white' : tc.border
+                      } bg-slate-950/90`}
+                    >
+                      <button
+                        disabled={isAnimating || slot.pp <= 0 || requiresForcedSwitch}
+                        onMouseEnter={() => setSelectedMoveIdx(idx)}
+                        onClick={() => {
+                          audio.unlock();
+                          audio.playConfirm();
+                          onAction({ type: 'MOVE', moveIndex: idx });
+                        }}
+                        className="pixel-btn w-full h-full p-2.5 pr-8 text-left flex flex-col justify-between gap-1 hover:bg-slate-800/80 disabled:opacity-40"
+                      >
+                        <div className="font-pixel text-xs text-white leading-tight truncate">
+                          {def.name}
+                        </div>
+                        <div className="flex items-center justify-between gap-1 flex-wrap">
+                          <TypeBadge type={def.type} />
+                          <span className="font-mono text-[10px] text-slate-300">
+                            {slot.pp}/{slot.maxPp}
+                          </span>
+                        </div>
+                        {effBadge ? (
+                          <span
+                            className={`inline-block self-start px-1.5 py-0.5 rounded-sm border font-pixel text-[8px] leading-none ${effBadge.colorClass}`}
+                          >
+                            {effBadge.shortLabel}
+                          </span>
+                        ) : (
+                          <span className="text-[9px] text-slate-400 uppercase font-pixel">
+                            {def.category === 'status' ? 'STATUS' : `PWR ${def.power}`}
+                          </span>
+                        )}
+                      </button>
+
+                      {/* Touch-friendly (i) Inspect Button — zero hover-only traps */}
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          audio.playBlip();
+                          setInspectMove({ move: def, pp: slot.pp, maxPp: slot.maxPp });
+                        }}
+                        aria-label={`Inspect ${def.name}`}
+                        className="absolute top-1 right-1 w-7 h-7 flex items-center justify-center rounded bg-slate-800/90 hover:bg-slate-700 text-slate-300 hover:text-amber-300"
+                      >
+                        <Info className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* BALL TAB */}
+            {tab === 'ball' && (
+              <div className="space-y-2">
+                {run.encounter.type === 'trainer' && (
+                  <div className="text-xs text-rose-300 bg-rose-950/60 border border-rose-500/40 rounded p-2">
+                    You cannot catch another Trainer&apos;s Pokémon!
+                  </div>
+                )}
+                {enemy.isBoss && (enemy.bossShields ?? 0) > 0 && (
+                  <div className="text-xs text-amber-300 bg-amber-950/60 border border-amber-500/40 rounded p-2">
+                    Break all {enemy.bossShields} remaining Boss Shield(s) before throwing a Pokéball!
+                  </div>
+                )}
+                <div className="grid grid-cols-2 gap-2">
+                  {ballIds.map((bId) => {
+                    const b = getItem(bId);
+                    const count = run.bag[bId] ?? 0;
+                    return (
+                      <button
+                        key={bId}
+                        disabled={isAnimating || count <= 0 || run.encounter.type === 'trainer'}
+                        onClick={() => {
+                          audio.unlock();
+                          audio.playConfirm();
+                          onAction({ type: 'BALL', ballId: bId });
+                        }}
+                        className="pixel-btn bg-slate-950 hover:bg-slate-800 disabled:opacity-40 border-2 border-slate-700 hover:border-amber-400 rounded-lg p-2.5 flex items-center justify-between gap-2"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="text-2xl">{b.icon}</span>
+                          <div className="text-left">
+                            <div className="font-pixel text-xs text-white">{b.name}</div>
+                            <div className="text-[10px] text-slate-400">
+                              {b.ballMultiplier === 255 ? '100% Catch' : `${b.ballMultiplier}x Rate`}
+                            </div>
+                          </div>
+                        </div>
+                        <span className="font-pixel text-xs text-amber-300">x{count}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* PARTY TAB (Switch & Inspect) */}
+            {tab === 'party' && (
+              <div className="grid grid-cols-2 gap-2">
+                {run.party.map((mon, idx) => {
+                  const sp = getSpecies(mon.speciesId);
+                  const isActive = idx === run.activePartyIndex;
+                  const hpPct = Math.round((mon.hp / Math.max(1, mon.maxHp)) * 100);
+                  return (
+                    <div
+                      key={mon.uid}
+                      className={`relative rounded-lg border-2 p-2 ${
+                        isActive
+                          ? 'bg-emerald-950/50 border-emerald-400'
+                          : mon.hp <= 0
+                            ? 'bg-slate-950/60 border-rose-900 opacity-55'
+                            : 'bg-slate-950/90 border-slate-700 hover:border-amber-400'
+                      }`}
+                    >
+                      <button
+                        disabled={isAnimating || isActive || mon.hp <= 0}
+                        onClick={() => {
+                          audio.unlock();
+                          audio.playConfirm();
+                          onAction({ type: 'SWITCH', partyIndex: idx });
+                          setTab('fight');
+                        }}
+                        className="w-full text-left pr-6"
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <SpriteImage speciesId={mon.speciesId} variant="icon" shiny={mon.shiny} className="w-8 h-8 shrink-0" />
+                          <div className="min-w-0">
+                            <div className="font-pixel text-[11px] text-white truncate">{sp.name}</div>
+                            <div className="text-[10px] text-slate-400">
+                              Lv.{mon.level} {isActive ? '· ACTIVE' : ''}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="mt-1.5 h-1.5 bg-slate-900 rounded-full overflow-hidden">
+                          <div className={`h-full ${hpBarColor(hpPct)}`} style={{ width: `${hpPct}%` }} />
+                        </div>
+                        <div className="flex justify-between text-[9px] font-mono text-slate-300 mt-0.5">
+                          <span>{mon.hp}/{mon.maxHp}</span>
+                          {mon.status && <span className="text-fuchsia-300 font-pixel">{mon.status}</span>}
+                        </div>
+                      </button>
+                      <button
+                        onClick={() => setInspectMon({ mon, label: 'Party Member' })}
+                        className="absolute top-1.5 right-1.5 w-6 h-6 flex items-center justify-center rounded bg-slate-800 text-slate-300 hover:text-amber-300"
+                        aria-label={`Inspect ${sp.name}`}
+                      >
+                        <Info className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* RUN TAB */}
+            {tab === 'run' && (
+              <div className="space-y-2 p-1">
+                <p className="text-xs text-slate-300">
+                  {run.encounter.type === 'trainer'
+                    ? 'You cannot flee from a Trainer battle!'
+                    : 'Attempt to escape this wild encounter and advance to the next wave without earning gold or EXP.'}
+                </p>
+                <button
+                  disabled={isAnimating || run.encounter.type === 'trainer'}
+                  onClick={() => {
+                    audio.unlock();
+                    audio.playConfirm();
+                    onAction({ type: 'RUN' });
+                  }}
+                  className="pixel-btn w-full bg-sky-600 hover:bg-sky-500 disabled:opacity-40 border-2 border-sky-300 rounded-lg font-pixel text-xs text-white"
+                >
+                  Confirm Run Away
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Desktop Keyboard Shortcut Hint Bar */}
+          <div className="hidden lg:flex items-center justify-between px-3 py-1.5 bg-slate-950 border-t border-slate-800 text-[10px] text-slate-500 font-pixel">
+            <span>WASD/Arrows: Select</span>
+            <span>Enter/Z: Attack</span>
+            <span>Esc/X: Back</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Pause Overlay */}
+      {pauseOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setPauseOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm bg-slate-900 pixel-panel rounded-lg p-4 space-y-2.5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-700 pb-2">
+              <h2 className="font-pixel text-sm text-white">PAUSED</h2>
+              <button
+                onClick={() => setPauseOpen(false)}
+                className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded bg-slate-800 text-slate-300"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-400">
+              Your run is auto-saved after every turn & wave.
+            </p>
+            <button
+              onClick={() => {
+                setPauseOpen(false);
+                onOpenBackup();
+              }}
+              className="pixel-btn w-full flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-pixel text-xs rounded border-2 border-emerald-300"
+            >
+              <FileJson className="w-4 h-4" /> Export / Import Save (.json)
+            </button>
+            <button
+              onClick={() => {
+                audio.playCancel();
+                setPauseOpen(false);
+                onReturnToTitle();
+              }}
+              className="pixel-btn w-full flex items-center justify-center gap-2 bg-slate-800 hover:bg-slate-700 text-white font-pixel text-xs rounded border-2 border-slate-600"
+            >
+              <Home className="w-4 h-4" /> Save & Return to Title
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Inspect Modals */}
+      {inspectMon && (
+        <PokemonInspectModal
+          pokemon={inspectMon.mon}
+          label={inspectMon.label}
+          onClose={() => setInspectMon(null)}
+        />
+      )}
+      {inspectMove && (
+        <MoveInspectModal
+          move={inspectMove.move}
+          pp={inspectMove.pp}
+          maxPp={inspectMove.maxPp}
+          defenderTypes={enemy.speciesId}
+          onClose={() => setInspectMove(null)}
+        />
+      )}
+    </div>
+  );
+};

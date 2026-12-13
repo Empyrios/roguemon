@@ -1,0 +1,252 @@
+import React from 'react';
+import { X, Sparkles, Shield } from 'lucide-react';
+import { MoveDef, PokemonInstance } from '../types/pokemon';
+import { getSpecies } from '../data/species';
+import { getAbility } from '../data/abilities';
+import { NATURES } from '../data/natures';
+import { getItem } from '../data/items';
+import { getMove } from '../data/moves';
+import { getCustomForm } from '../data/customForms';
+import { getEffectiveTypes } from '../engine/stats';
+import { getEffectivenessLabel, getTypeEffectiveness } from '../data/typesChart';
+import { SpriteImage } from './SpriteImage';
+import { TypeBadge } from './TypeBadge';
+
+interface PokemonInspectProps {
+  pokemon: PokemonInstance;
+  label?: string;
+  onClose: () => void;
+}
+
+export const PokemonInspectModal: React.FC<PokemonInspectProps> = ({ pokemon, label, onClose }) => {
+  const sp = getSpecies(pokemon.speciesId);
+  const form = getCustomForm(pokemon.customFormId);
+  const effectiveTypes = getEffectiveTypes(pokemon);
+  const ability = getAbility(pokemon.abilityId);
+  const passive = getAbility(sp.passiveAbility);
+  const nature = NATURES[pokemon.natureId];
+
+  const stageEntries = Object.entries(pokemon.statStages).filter(([, v]) => v !== 0);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-3"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md max-h-[88dvh] overflow-y-auto bg-slate-900 pixel-panel rounded-lg p-4 space-y-3"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-2 border-b border-slate-700 pb-2">
+          <div className="flex items-center gap-3">
+            <div className="w-16 h-16 bg-slate-800/80 rounded border border-slate-700 flex items-center justify-center">
+              <SpriteImage speciesId={pokemon.speciesId} shiny={pokemon.shiny} customFormId={pokemon.customFormId} className="w-14 h-14" />
+            </div>
+            <div>
+              {label && <div className="text-[10px] font-pixel text-amber-400 uppercase">{label}</div>}
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <h3 className="font-pixel text-base text-white">{form ? `${form.name} ${sp.name}` : sp.name}</h3>
+                {pokemon.shiny && <Sparkles className="w-4 h-4 text-amber-300" />}
+                <span className="text-xs font-pixel text-slate-400">Lv.{pokemon.level}</span>
+              </div>
+              <div className="flex items-center gap-1 mt-1 flex-wrap">
+                {form && (
+                  <span className={`px-1.5 py-0.5 text-[9px] font-pixel rounded-sm border ${form.badgeClass}`}>
+                    {form.badgeText}
+                  </span>
+                )}
+                {effectiveTypes.map((t) => (
+                  <TypeBadge key={t} type={t} />
+                ))}
+                {pokemon.status && (
+                  <span className="px-1.5 py-0.5 text-[9px] font-pixel bg-rose-600 text-white rounded-sm">
+                    {pokemon.status}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+          <button
+            onClick={onClose}
+            className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded bg-slate-800 hover:bg-slate-700 text-slate-300"
+            aria-label="Close inspect"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Stats */}
+        <div className="grid grid-cols-3 gap-2 text-xs bg-slate-950/60 p-2.5 rounded border border-slate-800">
+          <div><span className="text-slate-400">HP:</span> <span className="font-mono font-bold text-emerald-400">{pokemon.hp}/{pokemon.maxHp}</span></div>
+          <div><span className="text-slate-400">ATK:</span> <span className="font-mono font-bold">{pokemon.stats.atk}</span></div>
+          <div><span className="text-slate-400">DEF:</span> <span className="font-mono font-bold">{pokemon.stats.def}</span></div>
+          <div><span className="text-slate-400">SPA:</span> <span className="font-mono font-bold">{pokemon.stats.spa}</span></div>
+          <div><span className="text-slate-400">SPD:</span> <span className="font-mono font-bold">{pokemon.stats.spd}</span></div>
+          <div><span className="text-slate-400">SPE:</span> <span className="font-mono font-bold text-sky-300">{pokemon.stats.spe}</span></div>
+        </div>
+
+        {/* Active Stat Stages */}
+        {stageEntries.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {stageEntries.map(([k, v]) => (
+              <span
+                key={k}
+                className={`px-2 py-0.5 rounded text-[11px] font-pixel border ${
+                  v > 0
+                    ? 'bg-emerald-950 text-emerald-300 border-emerald-500/60'
+                    : 'bg-rose-950 text-rose-300 border-rose-500/60'
+                }`}
+              >
+                {k.toUpperCase()} {v > 0 ? `+${v}` : v}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {/* Boss Shields */}
+        {pokemon.isBoss && pokemon.bossMaxShields && (
+          <div className="flex items-center gap-2 text-xs bg-rose-950/60 border border-rose-500/40 rounded px-2.5 py-1.5 text-rose-200">
+            <Shield className="w-4 h-4 text-rose-400 shrink-0" />
+            <span>
+              Boss Shields: <strong>{pokemon.bossShields ?? 0} / {pokemon.bossMaxShields}</strong> remaining
+            </span>
+          </div>
+        )}
+
+        {/* Custom Form Bonus Details */}
+        {form && (
+          <div className="bg-fuchsia-950/40 border border-fuchsia-500/40 rounded p-2 text-xs text-fuchsia-100">
+            <div className="font-pixel text-[11px] text-amber-300">Custom Variant Form: {form.name}</div>
+            <p className="text-slate-300 mt-0.5">{form.description}</p>
+          </div>
+        )}
+
+        {/* Ability, Passive & Nature */}
+        <div className="space-y-1.5 text-xs">
+          <div className="bg-slate-800/70 rounded p-2 border border-slate-700/70">
+            <div className="flex justify-between">
+              <span className="font-pixel text-amber-300">Ability: {ability.name}</span>
+              <span className="text-slate-400">Nature: <strong className="text-slate-200">{nature?.name ?? pokemon.natureId}</strong></span>
+            </div>
+            <p className="text-slate-300 mt-1">{ability.description}</p>
+          </div>
+
+          {pokemon.passiveUnlocked && (
+            <div className="bg-fuchsia-950/40 rounded p-2 border border-fuchsia-500/40">
+              <div className="font-pixel text-fuchsia-300">Passive: {passive.name}</div>
+              <p className="text-slate-300 mt-0.5">{passive.description}</p>
+            </div>
+          )}
+        </div>
+
+        {/* Held Items */}
+        <div>
+          <div className="text-[11px] font-pixel text-slate-400 uppercase mb-1">Held Items</div>
+          {pokemon.heldItems.length === 0 ? (
+            <div className="text-xs text-slate-500 italic">No held items equipped.</div>
+          ) : (
+            <div className="space-y-1">
+              {pokemon.heldItems.map((h) => {
+                const it = getItem(h.itemId);
+                return (
+                  <div key={h.itemId} className="flex items-center justify-between bg-slate-800/70 px-2.5 py-1.5 rounded border border-slate-700 text-xs">
+                    <div>
+                      <span className="mr-1.5">{it.icon}</span>
+                      <span className="font-semibold text-white">{it.name}</span>
+                      <span className="text-slate-400 ml-2">{it.description}</span>
+                    </div>
+                    <span className="font-pixel text-amber-300 ml-2 shrink-0">x{h.count}</span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Known Moves */}
+        <div>
+          <div className="text-[11px] font-pixel text-slate-400 uppercase mb-1">Moves</div>
+          <div className="grid grid-cols-2 gap-1.5">
+            {pokemon.moves.map((m) => {
+              const def = getMove(m.moveId);
+              return (
+                <div key={m.moveId} className="bg-slate-800/60 border border-slate-700 rounded p-1.5 text-xs">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-semibold text-white truncate">{def.name}</span>
+                    <TypeBadge type={def.type} />
+                  </div>
+                  <div className="text-[10px] text-slate-400 mt-0.5 flex justify-between">
+                    <span>{def.category.toUpperCase()} {def.power > 0 ? `PWR ${def.power}` : 'STATUS'}</span>
+                    <span>PP {m.pp}/{m.maxPp}</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+interface MoveInspectProps {
+  move: MoveDef;
+  pp: number;
+  maxPp: number;
+  defenderTypes?: PokemonInstance['speciesId'];
+  onClose: () => void;
+}
+
+export const MoveInspectModal: React.FC<MoveInspectProps> = ({
+  move,
+  pp,
+  maxPp,
+  defenderTypes,
+  onClose,
+}) => {
+  const defSp = defenderTypes ? getSpecies(defenderTypes) : null;
+  const eff =
+    defSp && move.category !== 'status' ? getTypeEffectiveness(move.type, defSp.types) : null;
+  const effBadge = eff !== null ? getEffectivenessLabel(eff) : null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-sm bg-slate-900 pixel-panel rounded-lg p-4 space-y-3"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between border-b border-slate-700 pb-2">
+          <div className="flex items-center gap-2">
+            <h3 className="font-pixel text-base text-white">{move.name}</h3>
+            <TypeBadge type={move.type} size="sm" />
+          </div>
+          <button
+            onClick={onClose}
+            className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded bg-slate-800 hover:bg-slate-700 text-slate-300"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 text-xs bg-slate-950/60 p-2.5 rounded border border-slate-800">
+          <div>Category: <strong className="uppercase text-sky-300">{move.category}</strong></div>
+          <div>PP: <strong className="text-amber-300">{pp} / {maxPp}</strong></div>
+          <div>Power: <strong>{move.power > 0 ? move.power : '—'}</strong></div>
+          <div>Accuracy: <strong>{move.accuracy > 0 ? `${move.accuracy}%` : 'Always'}</strong></div>
+          {move.priority ? <div className="col-span-2 text-emerald-300">Priority: +{move.priority}</div> : null}
+        </div>
+
+        {effBadge && defSp && (
+          <div className={`text-xs font-pixel px-2.5 py-1.5 rounded border text-center ${effBadge.colorClass}`}>
+            vs {defSp.name}: {effBadge.label}
+          </div>
+        )}
+
+        <p className="text-xs text-slate-300 leading-relaxed">{move.description}</p>
+      </div>
+    </div>
+  );
+};

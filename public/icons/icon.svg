@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" shape-rendering="crispEdges">
+  <rect width="64" height="64" rx="12" fill="#0f172a"/>
+  <!-- Pixel Pokéball with Rogue Gold Band -->
+  <circle cx="32" cy="32" r="22" fill="#020617"/>
+  <path d="M12 32 A20 20 0 0 1 52 32 Z" fill="#ef4444"/>
+  <path d="M12 32 A20 20 0 0 0 52 32 Z" fill="#f8fafc"/>
+  <rect x="10" y="29" width="44" height="6" fill="#020617"/>
+  <circle cx="32" cy="32" r="9" fill="#020617"/>
+  <circle cx="32" cy="32" r="6" fill="#facc15"/>
+  <circle cx="32" cy="32" r="3" fill="#fef08a"/>
+</svg>

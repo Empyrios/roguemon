@@ -1,0 +1,500 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Trophy, Skull, RotateCcw, Home, Sparkles } from 'lucide-react';
+import {
+  BattleAction,
+  BattleEvent,
+  MetaSave,
+  RunMode,
+  RunState,
+  SaveBundle,
+} from './types/pokemon';
+import { getMove } from './data/moves';
+import { BIOMES } from './data/biomes';
+import { evolvePokemon } from './engine/pokemonFactory';
+import { resolveBattleTurn, TurnResolutionResult } from './engine/battleEngine';
+import {
+  advanceToNextWave,
+  buyShopItem,
+  claimLootReward,
+  createNewRun,
+  rerollShopLoot,
+  rollPostWaveLoot,
+  StarterDraftSelection,
+  transferHeldItem,
+} from './engine/runEngine';
+import {
+  loadActiveRun,
+  loadMetaSave,
+  recordSpeciesCaught,
+  recordSpeciesSeen,
+  saveActiveRun,
+  saveMetaSave,
+  tickEggIncubators,
+} from './services/storage';
+import { audio } from './services/audio';
+import { setHapticsEnabled } from './services/haptics';
+import { TitleScreen } from './components/TitleScreen';
+import { StarterDraft } from './components/StarterDraft';
+import { BattleScreen } from './components/BattleScreen';
+import { ShopScreen } from './components/ShopScreen';
+import { EvolutionModal, MoveLearnModal } from './components/ProgressionModals';
+import { EggGachaModal } from './components/EggGachaModal';
+import { PokedexModal } from './components/PokedexModal';
+import { SaveBackupModal } from './components/SaveBackupModal';
+import { SpriteImage } from './components/SpriteImage';
+
+type Screen = 'title' | 'draft' | 'run';
+
+export const App: React.FC = () => {
+  const [meta, setMeta] = useState<MetaSave>(() => loadMetaSave());
+  const [activeRun, setActiveRun] = useState<RunState | null>(() => loadActiveRun());
+  const [screen, setScreen] = useState<Screen>('title');
+
+  // Modals
+  const [showGacha, setShowGacha] = useState(false);
+  const [showPokedex, setShowPokedex] = useState(false);
+  const [showBackup, setShowBackup] = useState(false);
+
+  // Battle playback & post-turn resolution state
+  const [pendingEvents, setPendingEvents] = useState<BattleEvent[]>([]);
+  const [requiresForcedSwitch, setRequiresForcedSwitch] = useState(false);
+  const [hatchedNotices, setHatchedNotices] = useState<
+    Array<{ speciesId: number; shiny: boolean; candies: number }>
+  >([]);
+  const [biomeBanner, setBiomeBanner] = useState<string | null>(null);
+  const pendingOutcomeRef = useRef<TurnResolutionResult['battleEnded']>(null);
+
+  // Sync audio & haptics settings + persist meta
+  useEffect(() => {
+    audio.configure({ muted: meta.settings.muted, volume: meta.settings.volume });
+    setHapticsEnabled(meta.settings.haptics);
+    saveMetaSave(meta);
+  }, [meta]);
+
+  // Auto-save active run
+  useEffect(() => {
+    saveActiveRun(activeRun);
+  }, [activeRun]);
+
+  // Global first-interaction WebAudio unlock for Android
+  useEffect(() => {
+    const unlock = () => audio.unlock();
+    window.addEventListener('pointerdown', unlock, { once: true });
+    window.addEventListener('keydown', unlock, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
+
+  const updateSettings = (patch: Partial<MetaSave['settings']>) => {
+    setMeta((prev) => ({ ...prev, settings: { ...prev.settings, ...patch } }));
+  };
+
+  const handleStartNewRun = (selections: StarterDraftSelection[], mode: RunMode) => {
+    const newRun = createNewRun(selections, mode);
+    const firstEnemy = newRun.encounter.enemies[0];
+    setMeta((prev) => {
+      let next = { ...prev, totalRuns: prev.totalRuns + 1 };
+      if (firstEnemy) next = recordSpeciesSeen(next, firstEnemy.speciesId);
+      return next;
+    });
+    setActiveRun(newRun);
+    setPendingEvents([]);
+    setRequiresForcedSwitch(false);
+    setHatchedNotices([]);
+    pendingOutcomeRef.current = null;
+    setScreen('run');
+  };
+
+  const handleBattleAction = (action: BattleAction) => {
+    if (!activeRun || pendingEvents.length > 0) return;
+    const cloned: RunState = structuredClone(activeRun);
+    const result = resolveBattleTurn(cloned, action);
+
+    // Record newly caught Pokémon & candies into MetaSave immediately
+    if (result.caughtSpeciesId !== undefined) {
+      const enemyMon = cloned.encounter.enemies[cloned.encounter.activeEnemyIndex];
+      setMeta((prev) =>
+        recordSpeciesCaught(
+          prev,
+          result.caughtSpeciesId!,
+          Boolean(result.caughtShiny),
+          result.candiesAwarded ?? 2,
+          enemyMon?.abilityId,
+          enemyMon?.natureId
+        )
+      );
+    }
+
+    setActiveRun(cloned);
+    setRequiresForcedSwitch(result.requiresForcedSwitch);
+    pendingOutcomeRef.current = result.battleEnded;
+    setPendingEvents(result.events);
+  };
+
+  const proceedAfterWaveCleared = (runToUpdate: RunState) => {
+    const cloned: RunState = structuredClone(runToUpdate);
+
+    // Update highest wave records, vouchers on boss/trainer milestones, and egg hatching!
+    setMeta((prev) => {
+      let next = { ...prev };
+      if (cloned.mode === 'classic' && cloned.wave > next.highestWaveClassic) {
+        next.highestWaveClassic = cloned.wave;
+      }
+      if (cloned.mode === 'endless' && cloned.wave > next.highestWaveEndless) {
+        next.highestWaveEndless = cloned.wave;
+      }
+      // Bonus Egg Voucher every 10th wave (Boss / Gym Leader)
+      if (cloned.biomeWave === 10) {
+        next.vouchers += 1;
+      }
+      if (cloned.mode === 'classic' && cloned.wave >= 200) {
+        next.classicClears += 1;
+        next.vouchers += 5;
+      }
+      const eggTick = tickEggIncubators(next);
+      if (eggTick.hatched.length > 0) {
+        setHatchedNotices(eggTick.hatched);
+      } else {
+        setHatchedNotices([]);
+      }
+      return eggTick.meta;
+    });
+
+    if (cloned.mode === 'classic' && cloned.wave >= 200) {
+      cloned.phase = 'victory';
+      setActiveRun(cloned);
+      return;
+    }
+
+    rollPostWaveLoot(cloned);
+    cloned.phase = 'shop';
+    setActiveRun(cloned);
+  };
+
+  const handleEventsFinished = () => {
+    setPendingEvents([]);
+    const outcome = pendingOutcomeRef.current;
+    pendingOutcomeRef.current = null;
+    if (!outcome || !activeRun) return;
+
+    if (outcome === 'defeat') {
+      const cloned = structuredClone(activeRun);
+      cloned.phase = 'gameover';
+      setActiveRun(cloned);
+      return;
+    }
+
+    if (outcome === 'fled') {
+      handleAdvanceWave(activeRun);
+      return;
+    }
+
+    if (outcome === 'victory' || outcome === 'caught') {
+      proceedAfterWaveCleared(activeRun);
+    }
+  };
+
+  const handleAdvanceWave = (baseRun?: RunState) => {
+    const src = baseRun ?? activeRun;
+    if (!src) return;
+    const cloned = structuredClone(src);
+    const res = advanceToNextWave(cloned);
+
+    if (res.classicVictory) {
+      setActiveRun(cloned);
+      return;
+    }
+
+    const nextEnemy = cloned.encounter.enemies[0];
+    if (nextEnemy) {
+      setMeta((prev) => recordSpeciesSeen(prev, nextEnemy.speciesId));
+    }
+
+    if (res.biomeChanged && res.newBiomeName) {
+      audio.playHeal();
+      setBiomeBanner(`Entering ${res.newBiomeName}! Party Fully Healed!`);
+      setTimeout(() => setBiomeBanner(null), 2600);
+    }
+
+    setActiveRun(cloned);
+    setRequiresForcedSwitch(false);
+    setHatchedNotices([]);
+  };
+
+  const handleBuyShopItem = (itemId: string, targetIdx?: number) => {
+    if (!activeRun) return { ok: false, message: 'No active run.' };
+    const cloned = structuredClone(activeRun);
+    const res = buyShopItem(cloned, itemId, targetIdx);
+    if (res.ok) setActiveRun(cloned);
+    return res;
+  };
+
+  const handleClaimLoot = (optionId: string, targetIdx?: number) => {
+    if (!activeRun) return { ok: false, message: 'No active run.' };
+    const cloned = structuredClone(activeRun);
+    const res = claimLootReward(cloned, optionId, targetIdx);
+    if (!res.ok) return res;
+
+    if (res.vouchersEarned) {
+      setMeta((prev) => ({ ...prev, vouchers: prev.vouchers + res.vouchersEarned! }));
+    }
+
+    // Advance immediately to next wave after claiming free reward
+    handleAdvanceWave(cloned);
+    return res;
+  };
+
+  const handleReroll = () => {
+    if (!activeRun) return false;
+    const cloned = structuredClone(activeRun);
+    const ok = rerollShopLoot(cloned);
+    if (ok) setActiveRun(cloned);
+    return ok;
+  };
+
+  const handleTransferItem = (fromIdx: number, toIdx: number, itemId: string) => {
+    if (!activeRun) return;
+    const cloned = structuredClone(activeRun);
+    if (transferHeldItem(cloned, fromIdx, toIdx, itemId)) {
+      setActiveRun(cloned);
+    }
+  };
+
+  // Pending Move-Learn modal handlers
+  const handleReplaceMove = (slotIdx: number) => {
+    if (!activeRun || activeRun.pendingMoveLearns.length === 0) return;
+    const cloned = structuredClone(activeRun);
+    const req = cloned.pendingMoveLearns.shift()!;
+    const mon = cloned.party.find((p) => p.uid === req.pokemonUid);
+    if (mon) {
+      const def = getMove(req.moveId);
+      mon.moves[slotIdx] = { moveId: def.id, pp: def.pp, maxPp: def.pp };
+    }
+    setActiveRun(cloned);
+  };
+
+  const handleSkipMoveLearn = () => {
+    if (!activeRun || activeRun.pendingMoveLearns.length === 0) return;
+    const cloned = structuredClone(activeRun);
+    cloned.pendingMoveLearns.shift();
+    setActiveRun(cloned);
+  };
+
+  // Pending Evolution modal handlers
+  const handleConfirmEvolve = () => {
+    if (!activeRun || activeRun.pendingEvolutions.length === 0) return;
+    const cloned = structuredClone(activeRun);
+    const req = cloned.pendingEvolutions.shift()!;
+    const mon = cloned.party.find((p) => p.uid === req.pokemonUid);
+    if (mon) {
+      const newMoves = evolvePokemon(mon, req.toSpeciesId);
+      for (const mId of newMoves) {
+        if (mon.moves.length < 4) {
+          const def = getMove(mId);
+          mon.moves.push({ moveId: def.id, pp: def.pp, maxPp: def.pp });
+        } else {
+          cloned.pendingMoveLearns.push({ pokemonUid: mon.uid, moveId: mId });
+        }
+      }
+    }
+    setActiveRun(cloned);
+  };
+
+  const handleCancelEvolve = () => {
+    if (!activeRun || activeRun.pendingEvolutions.length === 0) return;
+    const cloned = structuredClone(activeRun);
+    cloned.pendingEvolutions.shift();
+    setActiveRun(cloned);
+  };
+
+  const handleImportSave = (bundle: SaveBundle) => {
+    setMeta(bundle.meta);
+    setActiveRun(bundle.activeRun);
+    if (!bundle.activeRun && screen === 'run') {
+      setScreen('title');
+    }
+  };
+
+  const activeMoveLearn =
+    activeRun && pendingEvents.length === 0 && activeRun.pendingMoveLearns.length > 0
+      ? activeRun.pendingMoveLearns[0]
+      : null;
+  const activeMoveLearnMon = activeMoveLearn
+    ? activeRun?.party.find((p) => p.uid === activeMoveLearn.pokemonUid) ?? null
+    : null;
+
+  const activeEvo =
+    activeRun &&
+    pendingEvents.length === 0 &&
+    !activeMoveLearn &&
+    activeRun.pendingEvolutions.length > 0
+      ? activeRun.pendingEvolutions[0]
+      : null;
+  const activeEvoMon = activeEvo
+    ? activeRun?.party.find((p) => p.uid === activeEvo.pokemonUid) ?? null
+    : null;
+
+  return (
+    <div className="h-[100dvh] w-full overflow-hidden bg-slate-950 text-slate-100">
+      {screen === 'title' && (
+        <TitleScreen
+          meta={meta}
+          activeRun={activeRun && activeRun.phase !== 'gameover' && activeRun.phase !== 'victory' ? activeRun : null}
+          onContinueRun={() => setScreen('run')}
+          onNewRun={() => setScreen('draft')}
+          onOpenGacha={() => setShowGacha(true)}
+          onOpenPokedex={() => setShowPokedex(true)}
+          onOpenBackup={() => setShowBackup(true)}
+          onToggleMute={() => updateSettings({ muted: !meta.settings.muted })}
+          onToggleHaptics={() => updateSettings({ haptics: !meta.settings.haptics })}
+          onToggleLowHpBeep={() => updateSettings({ lowHpBeep: !meta.settings.lowHpBeep })}
+        />
+      )}
+
+      {screen === 'draft' && (
+        <StarterDraft
+          meta={meta}
+          onUpdateMeta={setMeta}
+          onStartRun={handleStartNewRun}
+          onBack={() => setScreen('title')}
+        />
+      )}
+
+      {screen === 'run' && activeRun && (
+        <>
+          {activeRun.phase === 'battle' && (
+            <BattleScreen
+              run={activeRun}
+              meta={meta}
+              pendingEvents={pendingEvents}
+              requiresForcedSwitch={requiresForcedSwitch}
+              onAction={handleBattleAction}
+              onEventsFinished={handleEventsFinished}
+              onToggleMute={() => updateSettings({ muted: !meta.settings.muted })}
+              onToggleSpeed={() =>
+                updateSettings({ battleSpeed: meta.settings.battleSpeed === 1 ? 2 : 1 })
+              }
+              onOpenBackup={() => setShowBackup(true)}
+              onReturnToTitle={() => setScreen('title')}
+            />
+          )}
+
+          {activeRun.phase === 'shop' && (
+            <ShopScreen
+              run={activeRun}
+              hatchedNotices={hatchedNotices}
+              onBuyShopItem={handleBuyShopItem}
+              onClaimLoot={handleClaimLoot}
+              onReroll={handleReroll}
+              onTransferItem={handleTransferItem}
+              onSkipToNextWave={() => handleAdvanceWave()}
+            />
+          )}
+
+          {(activeRun.phase === 'victory' || activeRun.phase === 'gameover') && (
+            <div className="h-[100dvh] w-full flex items-center justify-center p-4 bg-gradient-to-b from-slate-950 via-indigo-950/60 to-slate-950">
+              <div className="w-full max-w-md bg-slate-900 pixel-panel rounded-xl p-6 text-center space-y-4">
+                {activeRun.phase === 'victory' ? (
+                  <>
+                    <Trophy className="w-12 h-12 text-amber-400 mx-auto" />
+                    <h1 className="font-pixel-title text-xl text-amber-300">CHAMPION!</h1>
+                    <p className="text-xs text-slate-300">
+                      You conquered all 200 Waves of Classic Mode! (+5 Egg Vouchers awarded!)
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <Skull className="w-12 h-12 text-rose-500 mx-auto" />
+                    <h1 className="font-pixel-title text-xl text-rose-400">RUN ENDED</h1>
+                    <p className="text-xs text-slate-300">
+                      Reached <strong>Wave {activeRun.wave}</strong> in{' '}
+                      <strong>{BIOMES[activeRun.biomeId].name}</strong> · Caught{' '}
+                      <strong>{activeRun.pokemonCaught}</strong> Pokémon.
+                    </p>
+                  </>
+                )}
+
+                <div className="flex items-center justify-center gap-2 flex-wrap py-1">
+                  {activeRun.party.map((mon) => (
+                    <div
+                      key={mon.uid}
+                      className="flex flex-col items-center bg-slate-950 border border-slate-800 rounded p-1.5"
+                    >
+                      <SpriteImage speciesId={mon.speciesId} variant="icon" shiny={mon.shiny} className="w-10 h-10" />
+                      <span className="font-pixel text-[9px] text-slate-300">Lv.{mon.level}</span>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    onClick={() => {
+                      setActiveRun(null);
+                      setScreen('draft');
+                    }}
+                    className="pixel-btn flex items-center justify-center gap-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-pixel text-xs rounded border-2 border-amber-200"
+                  >
+                    <RotateCcw className="w-4 h-4" /> New Run
+                  </button>
+                  <button
+                    onClick={() => {
+                      setActiveRun(null);
+                      setScreen('title');
+                    }}
+                    className="pixel-btn flex items-center justify-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-white font-pixel text-xs rounded border-2 border-slate-600"
+                  >
+                    <Home className="w-4 h-4" /> Title
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Biome Transition Toast Banner */}
+          {biomeBanner && (
+            <div className="fixed top-14 left-1/2 -translate-x-1/2 z-40 bg-emerald-950/95 border-2 border-emerald-400 text-emerald-200 px-4 py-2 rounded-lg shadow-xl font-pixel text-xs flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-amber-300" />
+              {biomeBanner}
+            </div>
+          )}
+
+          {/* Move Learn & Evolution Modals */}
+          {activeMoveLearn && activeMoveLearnMon && (
+            <MoveLearnModal
+              pokemon={activeMoveLearnMon}
+              pending={activeMoveLearn}
+              onReplace={handleReplaceMove}
+              onSkip={handleSkipMoveLearn}
+            />
+          )}
+          {activeEvo && activeEvoMon && (
+            <EvolutionModal
+              pokemon={activeEvoMon}
+              pending={activeEvo}
+              onConfirmEvolve={handleConfirmEvolve}
+              onCancelEvolve={handleCancelEvolve}
+            />
+          )}
+        </>
+      )}
+
+      {/* Global Meta Modals */}
+      {showGacha && (
+        <EggGachaModal meta={meta} onUpdateMeta={setMeta} onClose={() => setShowGacha(false)} />
+      )}
+      {showPokedex && <PokedexModal meta={meta} onClose={() => setShowPokedex(false)} />}
+      {showBackup && (
+        <SaveBackupModal
+          meta={meta}
+          activeRun={activeRun}
+          onImport={handleImportSave}
+          onClose={() => setShowBackup(false)}
+        />
+      )}
+    </div>
+  );
+};
+
+export default App;

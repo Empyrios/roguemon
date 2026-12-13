@@ -1,0 +1,598 @@
+import {
+  ActiveEncounter,
+  BattleStatKey,
+  BiomeDef,
+  Gender,
+  LootOption,
+  LootRarity,
+  PokemonInstance,
+  RunMode,
+  RunState,
+} from '../types/pokemon';
+import { getBiomeForWave } from '../data/biomes';
+import { getItem, ITEM_LIST, RARITY_META } from '../data/items';
+import { getSpecies } from '../data/species';
+import { getMove } from '../data/moves';
+import { getAbility } from '../data/abilities';
+import { NATURES } from '../data/natures';
+import { rollRandomCustomForm } from '../data/customForms';
+import { SeededRng } from './prng';
+import {
+  addHeldItem,
+  applyStatStageDelta,
+  expForLevel,
+  getEnemyLevelForWave,
+  getHeldItemCount,
+  getLevelCapForWave,
+  removeHeldItem,
+} from './stats';
+import {
+  createPokemonInstance,
+  fullHealPokemon,
+  getNewMovesAtLevel,
+  prepareForNextWaveInBiome,
+  recalculatePokemonStats,
+} from './pokemonFactory';
+
+export interface StarterDraftSelection {
+  speciesId: number;
+  shiny: boolean;
+  natureId: string;
+  abilityId: string;
+  gender: Gender;
+  passiveUnlocked: boolean;
+}
+
+export function generateEncounter(
+  wave: number,
+  biome: BiomeDef,
+  rng: SeededRng,
+  lureActive: boolean,
+  shinyCharmStacks = 0
+): ActiveEncounter {
+  const biomeWave = ((wave - 1) % 10) + 1;
+  const charmMult = 1 + shinyCharmStacks * 0.85;
+  const shinyChance = Math.min(0.25, (lureActive ? 1 / 48 : 1 / 128) * charmMult);
+  // Custom Variant Forms spawn randomly with lower chances (~6% wild, ~14% boss, boosted by Lure & Shiny Charm)
+  const wildFormChance = Math.min(0.35, (lureActive ? 0.1 : 0.06) * charmMult);
+  const bossFormChance = Math.min(0.45, (lureActive ? 0.22 : 0.14) * charmMult);
+
+  // Every 10th wave: alternate Trainer (Rival/Gym Leader) and Boss (shielded HP bar)
+  // Wave 10 = Rival/Trainer, Wave 20 = Boss, Wave 30 = Trainer, Wave 40 = Boss...
+  // Wave 200 (Classic Finale) = Space Boss Legendary!
+  if (biomeWave === 10) {
+    const blockNum = Math.floor((wave - 1) / 10);
+    const isTrainerWave = wave !== 200 && blockNum % 2 === 0;
+
+    if (isTrainerWave) {
+      const level = getEnemyLevelForWave(wave, false);
+      const teamIds = biome.trainerTeam;
+      const count = wave <= 10 ? 2 : Math.min(teamIds.length, 3 + Math.floor(blockNum / 3));
+      const enemies: PokemonInstance[] = [];
+      for (let i = 0; i < count; i++) {
+        const spId = teamIds[i % teamIds.length];
+        const monLevel = i === count - 1 ? level + 1 : Math.max(4, level - 1);
+        const aceForm = i === count - 1 && rng.chance(0.18) ? rollRandomCustomForm(rng).id : undefined;
+        enemies.push(
+          createPokemonInstance({
+            speciesId: spId,
+            level: monLevel,
+            rng,
+            shiny: rng.chance(1 / 256),
+            customFormId: aceForm,
+          })
+        );
+      }
+      return {
+        type: 'trainer',
+        trainerName: biome.trainerName,
+        trainerTitle: biome.trainerTitle,
+        enemies,
+        activeEnemyIndex: 0,
+        canCatch: false,
+      };
+    } else {
+      // Biome Boss with multi-segment shields
+      const bossSpeciesId = wave === 200 ? 384 : rng.pick(biome.bossPool);
+      const bossLevel = getEnemyLevelForWave(wave, true);
+      const shields = wave >= 100 ? 4 : wave >= 40 ? 3 : 2;
+      const bossFormId = rng.chance(bossFormChance) ? rollRandomCustomForm(rng).id : undefined;
+      const boss = createPokemonInstance({
+        speciesId: bossSpeciesId,
+        level: bossLevel,
+        rng,
+        shiny: rng.chance(shinyChance * 1.5),
+        customFormId: bossFormId,
+        isBoss: true,
+        bossShields: shields,
+      });
+      return {
+        type: 'boss',
+        enemies: [boss],
+        activeEnemyIndex: 0,
+        canCatch: true, // catchable once shields are broken
+      };
+    }
+  }
+
+  // Standard wild wave (1..9)
+  const pool = lureActive && rng.chance(0.28) ? biome.bossPool : biome.wildPool;
+  const wildSpeciesId = rng.pick(pool);
+  const wildLevel = getEnemyLevelForWave(wave, false);
+  const wildFormId = rng.chance(wildFormChance) ? rollRandomCustomForm(rng).id : undefined;
+  const wild = createPokemonInstance({
+    speciesId: wildSpeciesId,
+    level: wildLevel,
+    rng,
+    shiny: rng.chance(shinyChance),
+    customFormId: wildFormId,
+  });
+
+  return {
+    type: 'wild',
+    enemies: [wild],
+    activeEnemyIndex: 0,
+    canCatch: true,
+    lureActive,
+  };
+}
+
+export function createNewRun(
+  starters: StarterDraftSelection[],
+  mode: RunMode,
+  seed = Math.floor(Math.random() * 0xffffffff)
+): RunState {
+  const rng = new SeededRng(seed);
+  const party: PokemonInstance[] = starters.map((s) =>
+    createPokemonInstance({
+      speciesId: s.speciesId,
+      level: 5,
+      rng,
+      shiny: s.shiny,
+      natureId: s.natureId,
+      abilityId: s.abilityId,
+      gender: s.gender,
+      passiveUnlocked: s.passiveUnlocked,
+      ivs: { hp: 24, atk: 24, def: 24, spa: 24, spd: 24, spe: 24 },
+    })
+  );
+
+  const { biome, biomeWave } = getBiomeForWave(1);
+  const encounter = generateEncounter(1, biome, rng, false);
+
+  return {
+    runId: `run_${Date.now().toString(36)}`,
+    mode,
+    seed,
+    rngState: rng.state,
+    wave: 1,
+    biomeId: biome.id,
+    biomeWave,
+    levelCap: getLevelCapForWave(1),
+    gold: 250,
+    rerollCount: 0,
+    party,
+    activePartyIndex: 0,
+    bag: {
+      poke_ball: 5,
+      great_ball: 1,
+      ultra_ball: 0,
+      master_ball: 0,
+    },
+    xItemStages: {},
+    encounter,
+    phase: 'battle',
+    lootOptions: [],
+    pendingMoveLearns: [],
+    pendingEvolutions: [],
+    lureWavesRemaining: 0,
+    wavesCleared: 0,
+    pokemonCaught: 0,
+    startedAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+}
+
+function rollRarity(rng: SeededRng, luckBoost: number): LootRarity {
+  const weights: Array<[LootRarity, number]> = [
+    ['poke', Math.max(20, RARITY_META.poke.weight - luckBoost * 8)],
+    ['great', RARITY_META.great.weight + luckBoost * 2],
+    ['ultra', RARITY_META.ultra.weight + luckBoost * 3],
+    ['rogue', RARITY_META.rogue.weight + luckBoost * 2],
+    ['master', RARITY_META.master.weight + luckBoost * 1],
+  ];
+  const total = weights.reduce((s, [, w]) => s + w, 0);
+  let r = rng.next() * total;
+  for (const [tier, w] of weights) {
+    r -= w;
+    if (r <= 0) return tier;
+  }
+  return 'poke';
+}
+
+export function rollPostWaveLoot(state: RunState): LootOption[] {
+  const rng = new SeededRng(state.rngState);
+  const shinyLuck = state.party.filter((p) => p.shiny).length;
+  const lureLuck = state.lureWavesRemaining > 0 ? 1 : 0;
+  const bossBonus = state.biomeWave === 10 ? 2 : 0;
+  const luckBoost = Math.min(4, shinyLuck + lureLuck + bossBonus);
+
+  const lootPool = ITEM_LIST.filter(
+    (item) =>
+      item.category === 'held_berry' ||
+      item.category === 'held_type' ||
+      item.category === 'held_utility' ||
+      item.category === 'x_item' ||
+      item.category === 'candy' ||
+      item.category === 'meta' ||
+      item.category === 'ball' ||
+      item.category === 'transform'
+  );
+
+  const chosenIds = new Set<string>();
+  const options: LootOption[] = [];
+
+  for (let i = 0; i < 3; i++) {
+    const rarity = rollRarity(rng, luckBoost);
+    let candidates = lootPool.filter((it) => it.rarity === rarity && !chosenIds.has(it.id));
+    if (candidates.length === 0) {
+      candidates = lootPool.filter((it) => !chosenIds.has(it.id));
+    }
+    const picked = rng.pick(candidates);
+    chosenIds.add(picked.id);
+
+    const quantity =
+      picked.category === 'ball' && picked.id !== 'master_ball'
+        ? picked.id === 'poke_ball'
+          ? 5
+          : picked.id === 'great_ball'
+            ? 3
+            : 2
+        : 1;
+
+    options.push({
+      id: `loot_${state.wave}_${state.rerollCount}_${i}`,
+      itemId: picked.id,
+      rarity: picked.rarity,
+      quantity,
+    });
+  }
+
+  state.rngState = rng.state;
+  state.lootOptions = options;
+  return options;
+}
+
+export function getRerollCost(state: RunState): number {
+  const base = 100 + state.wave * 15;
+  return Math.floor(base * Math.pow(1.6, state.rerollCount));
+}
+
+export function rerollShopLoot(state: RunState): boolean {
+  const cost = getRerollCost(state);
+  if (state.gold < cost) return false;
+  state.gold -= cost;
+  state.rerollCount += 1;
+  rollPostWaveLoot(state);
+  return true;
+}
+
+const CHAOS_ORB_ABILITIES = [
+  'huge_power',
+  'speed_boost',
+  'adaptability',
+  'multiscale',
+  'beast_boost',
+  'moxie',
+  'magic_guard',
+  'regenerator',
+  'sheer_force',
+  'technician',
+];
+
+export function applyTransformItem(
+  state: RunState,
+  itemId: string,
+  mon: PokemonInstance
+): { ok: boolean; message: string } {
+  const item = getItem(itemId);
+  const sp = getSpecies(mon.speciesId);
+  const rng = new SeededRng(state.rngState);
+
+  switch (item.transformKind) {
+    case 'mint': {
+      if (!item.mintNatureId) return { ok: false, message: 'Invalid mint.' };
+      mon.natureId = item.mintNatureId;
+      recalculatePokemonStats(mon);
+      return { ok: true, message: `${sp.name}'s nature changed to ${NATURES[item.mintNatureId]?.name}!` };
+    }
+    case 'type_core': {
+      if (!item.coreType) return { ok: false, message: 'Invalid type core.' };
+      const primary = mon.typeOverrides?.[0] ?? sp.types[0];
+      mon.typeOverrides = primary === item.coreType ? [primary] : [primary, item.coreType];
+      return { ok: true, message: `${sp.name} absorbed ${item.name} and became ${mon.typeOverrides.join('/').toUpperCase()}!` };
+    }
+    case 'ability_capsule': {
+      const idx = sp.abilities.indexOf(mon.abilityId);
+      const nextAb = sp.abilities[(idx + 1) % sp.abilities.length];
+      if (nextAb === mon.abilityId && sp.abilities.length === 1) {
+        return { ok: false, message: `${sp.name} only has one standard ability!` };
+      }
+      mon.abilityId = nextAb;
+      return { ok: true, message: `${sp.name}'s ability switched to ${getAbility(nextAb).name}!` };
+    }
+    case 'ability_patch': {
+      if (mon.passiveUnlocked) return { ok: false, message: `${sp.name}'s Passive is already active!` };
+      mon.passiveUnlocked = true;
+      return { ok: true, message: `${sp.name} unlocked Passive: ${getAbility(sp.passiveAbility).name}!` };
+    }
+    case 'chaos_orb': {
+      const pool = CHAOS_ORB_ABILITIES.filter((a) => a !== mon.abilityId);
+      const rolled = rng.pick(pool);
+      mon.abilityId = rolled;
+      state.rngState = rng.state;
+      return { ok: true, message: `Chaos Orb mutated ${sp.name}'s ability into ${getAbility(rolled).name}!` };
+    }
+    case 'form_catalyst': {
+      const form = rollRandomCustomForm(rng);
+      mon.customFormId = form.id;
+      recalculatePokemonStats(mon);
+      const bonusMove = getMove(form.bonusMoveId);
+      if (!mon.moves.some((m) => m.moveId === bonusMove.id)) {
+        if (mon.moves.length < 4) {
+          mon.moves.push({ moveId: bonusMove.id, pp: bonusMove.pp, maxPp: bonusMove.pp });
+        } else if (!state.pendingMoveLearns.some((p) => p.pokemonUid === mon.uid && p.moveId === bonusMove.id)) {
+          state.pendingMoveLearns.push({ pokemonUid: mon.uid, moveId: bonusMove.id });
+        }
+      }
+      state.rngState = rng.state;
+      return { ok: true, message: `${sp.name} transformed into ${form.name} ${sp.name}!` };
+    }
+    case 'shiny_mirror': {
+      if (mon.shiny) return { ok: false, message: `${sp.name} is already Shiny!` };
+      mon.shiny = true;
+      return { ok: true, message: `${sp.name} began gleaming with a Shiny aura!` };
+    }
+    case 'stat_elixir': {
+      if (!item.elixirMults) return { ok: false, message: 'Invalid elixir.' };
+      mon.statMultipliers = { ...(mon.statMultipliers ?? {}) };
+      for (const [k, factor] of Object.entries(item.elixirMults)) {
+        const key = k as keyof NonNullable<PokemonInstance['statMultipliers']>;
+        mon.statMultipliers[key] = Math.min(2.5, Math.max(0.5, (mon.statMultipliers[key] ?? 1) * (factor ?? 1)));
+      }
+      recalculatePokemonStats(mon);
+      return { ok: true, message: `${sp.name} drank ${item.name} — stats permanently mutated!` };
+    }
+    case 'tm_move': {
+      if (!item.tmMoveId) return { ok: false, message: 'Invalid TM.' };
+      const moveDef = getMove(item.tmMoveId);
+      if (mon.moves.some((m) => m.moveId === moveDef.id)) {
+        return { ok: false, message: `${sp.name} already knows ${moveDef.name}!` };
+      }
+      if (mon.moves.length < 4) {
+        mon.moves.push({ moveId: moveDef.id, pp: moveDef.pp, maxPp: moveDef.pp });
+        return { ok: true, message: `${sp.name} learned ${moveDef.name}!` };
+      }
+      state.pendingMoveLearns.push({ pokemonUid: mon.uid, moveId: moveDef.id });
+      return { ok: true, message: `${sp.name} is ready to learn ${moveDef.name}!` };
+    }
+    default:
+      return { ok: false, message: 'Cannot apply transformation.' };
+  }
+}
+
+export function buyShopItem(
+  state: RunState,
+  itemId: string,
+  targetPartyIndex?: number
+): { ok: boolean; message: string } {
+  const item = getItem(itemId);
+  if (!item.shopPrice) return { ok: false, message: 'Not available in shop.' };
+  if (state.gold < item.shopPrice) return { ok: false, message: 'Not enough gold!' };
+
+  if (item.category === 'ball') {
+    state.gold -= item.shopPrice;
+    state.bag[item.id] = (state.bag[item.id] ?? 0) + 1;
+    return { ok: true, message: `Bought 1x ${item.name}!` };
+  }
+
+  if (item.category === 'lure') {
+    state.gold -= item.shopPrice;
+    state.lureWavesRemaining += 5;
+    return { ok: true, message: `Activated Lure for 5 waves!` };
+  }
+
+  const mon = targetPartyIndex !== undefined ? state.party[targetPartyIndex] : undefined;
+  if (!mon) return { ok: false, message: 'Select a Pokémon first.' };
+
+  if (item.category === 'transform') {
+    const res = applyTransformItem(state, item.id, mon);
+    if (res.ok) state.gold -= item.shopPrice;
+    return res;
+  }
+
+  if (item.category === 'healing') {
+    if (mon.hp <= 0) return { ok: false, message: `${getSpecies(mon.speciesId).name} has fainted! Use a Revive.` };
+    if (mon.hp >= mon.maxHp) return { ok: false, message: `HP is already full!` };
+    const heal = item.healPercent ? mon.maxHp : (item.healAmount ?? 25);
+    mon.hp = Math.min(mon.maxHp, mon.hp + heal);
+    state.gold -= item.shopPrice;
+    return { ok: true, message: `Restored ${getSpecies(mon.speciesId).name}'s HP!` };
+  }
+
+  if (item.category === 'revive') {
+    if (mon.hp > 0) return { ok: false, message: `${getSpecies(mon.speciesId).name} hasn't fainted!` };
+    mon.hp = Math.max(1, Math.floor(mon.maxHp * (item.revivePercent ?? 0.5)));
+    mon.status = null;
+    state.gold -= item.shopPrice;
+    return { ok: true, message: `Revived ${getSpecies(mon.speciesId).name}!` };
+  }
+
+  if (item.category === 'status') {
+    if (mon.status === null) return { ok: false, message: `No status condition to cure!` };
+    mon.status = null;
+    mon.sleepTurns = 0;
+    state.gold -= item.shopPrice;
+    return { ok: true, message: `Cured ${getSpecies(mon.speciesId).name}'s status!` };
+  }
+
+  if (item.category === 'pp') {
+    const needsPp = mon.moves.some((m) => m.pp < m.maxPp);
+    if (!needsPp) return { ok: false, message: `All moves already have full PP!` };
+    const amt = item.ppAmount ?? 10;
+    mon.moves.forEach((m) => {
+      m.pp = Math.min(m.maxPp, m.pp + amt);
+    });
+    state.gold -= item.shopPrice;
+    return { ok: true, message: `Restored PP for ${getSpecies(mon.speciesId).name}!` };
+  }
+
+  return { ok: false, message: 'Cannot use this item.' };
+}
+
+export function claimLootReward(
+  state: RunState,
+  optionId: string,
+  targetPartyIndex?: number
+): { ok: boolean; message: string; vouchersEarned?: number } {
+  const opt = state.lootOptions.find((o) => o.id === optionId);
+  if (!opt) return { ok: false, message: 'Reward not found.' };
+  const item = getItem(opt.itemId);
+
+  if (item.category === 'ball') {
+    state.bag[item.id] = (state.bag[item.id] ?? 0) + opt.quantity;
+    return { ok: true, message: `Added ${opt.quantity}x ${item.name} to Bag!` };
+  }
+
+  if (item.category === 'meta') {
+    const v = item.voucherCount ?? 1;
+    return { ok: true, message: `Earned +${v} Egg Voucher(s)!`, vouchersEarned: v };
+  }
+
+  if (item.category === 'x_item' && item.xStat) {
+    const stat = item.xStat as BattleStatKey;
+    state.xItemStages[stat] = Math.min(6, (state.xItemStages[stat] ?? 0) + 1);
+    for (const mon of state.party) {
+      applyStatStageDelta(mon, stat, 1);
+    }
+    return { ok: true, message: `Party ${stat.toUpperCase()} +1 for the rest of this biome!` };
+  }
+
+  const mon = targetPartyIndex !== undefined ? state.party[targetPartyIndex] : state.party[0];
+  if (!mon) return { ok: false, message: 'Select a Pokémon!' };
+
+  if (item.category === 'candy') {
+    if (mon.level >= state.levelCap) {
+      return { ok: false, message: `Already at Wave Level Cap (Lv. ${state.levelCap})!` };
+    }
+    mon.level += 1;
+    mon.exp = expForLevel(mon.level);
+    recalculatePokemonStats(mon);
+
+    const newMoves = getNewMovesAtLevel(mon, mon.level);
+    for (const mId of newMoves) {
+      if (mon.moves.length < 4) {
+        const def = getMove(mId);
+        mon.moves.push({ moveId: def.id, pp: def.pp, maxPp: def.pp });
+      } else if (!state.pendingMoveLearns.some((p) => p.pokemonUid === mon.uid && p.moveId === mId)) {
+        state.pendingMoveLearns.push({ pokemonUid: mon.uid, moveId: mId });
+      }
+    }
+
+    const sp = getSpecies(mon.speciesId);
+    if (sp.evolution?.level && mon.level >= sp.evolution.level) {
+      if (!state.pendingEvolutions.some((e) => e.pokemonUid === mon.uid)) {
+        state.pendingEvolutions.push({
+          pokemonUid: mon.uid,
+          fromSpeciesId: mon.speciesId,
+          toSpeciesId: sp.evolution.targetId,
+        });
+      }
+    }
+    return { ok: true, message: `${sp.name} leveled up to Lv. ${mon.level}!` };
+  }
+
+  if (item.category === 'held_berry' || item.category === 'held_type' || item.category === 'held_utility') {
+    addHeldItem(mon, item.id, opt.quantity, item.maxStack ?? 5);
+    return { ok: true, message: `${getSpecies(mon.speciesId).name} equipped ${item.name}!` };
+  }
+
+  if (item.category === 'transform') {
+    return applyTransformItem(state, item.id, mon);
+  }
+
+  return { ok: false, message: 'Could not claim reward.' };
+}
+
+export function transferHeldItem(
+  state: RunState,
+  fromPartyIndex: number,
+  toPartyIndex: number,
+  itemId: string
+): boolean {
+  if (fromPartyIndex === toPartyIndex) return false;
+  const from = state.party[fromPartyIndex];
+  const to = state.party[toPartyIndex];
+  if (!from || !to) return false;
+  const item = getItem(itemId);
+  if (!removeHeldItem(from, itemId, 1)) return false;
+  addHeldItem(to, itemId, 1, item.maxStack ?? 5);
+  return true;
+}
+
+export function advanceToNextWave(state: RunState): {
+  biomeChanged: boolean;
+  newBiomeName?: string;
+  classicVictory: boolean;
+} {
+  state.wavesCleared += 1;
+
+  // Classic Mode ends in Victory after Wave 200!
+  if (state.mode === 'classic' && state.wave >= 200) {
+    state.phase = 'victory';
+    state.updatedAt = Date.now();
+    return { biomeChanged: false, classicVictory: true };
+  }
+
+  const prevBiomeId = state.biomeId;
+  state.wave += 1;
+  const { biome, biomeWave } = getBiomeForWave(state.wave);
+  state.biomeId = biome.id;
+  state.biomeWave = biomeWave;
+  state.levelCap = getLevelCapForWave(state.wave);
+  state.rerollCount = 0;
+
+  if (state.lureWavesRemaining > 0) {
+    state.lureWavesRemaining -= 1;
+  }
+
+  const biomeChanged = biome.id !== prevBiomeId || biomeWave === 1;
+  if (biomeChanged) {
+    // Full party heal & reset biome X-item stages
+    state.party.forEach(fullHealPokemon);
+    state.xItemStages = {};
+  } else {
+    // Persist HP, PP, status, held items, and stat stages within biome!
+    state.party.forEach(prepareForNextWaveInBiome);
+  }
+
+  // Ensure activePartyIndex points to a living Pokémon
+  if (!state.party[state.activePartyIndex] || state.party[state.activePartyIndex].hp <= 0) {
+    const aliveIdx = state.party.findIndex((p) => p.hp > 0);
+    state.activePartyIndex = aliveIdx !== -1 ? aliveIdx : 0;
+  }
+
+  const rng = new SeededRng(state.rngState);
+  const shinyCharmStacks = state.party.reduce((sum, p) => sum + getHeldItemCount(p, 'shiny_charm'), 0);
+  state.encounter = generateEncounter(state.wave, biome, rng, state.lureWavesRemaining > 0, shinyCharmStacks);
+  state.rngState = rng.state;
+  state.phase = 'battle';
+  state.lootOptions = [];
+  state.updatedAt = Date.now();
+
+  return {
+    biomeChanged,
+    newBiomeName: biomeChanged ? biome.name : undefined,
+    classicVictory: false,
+  };
+}

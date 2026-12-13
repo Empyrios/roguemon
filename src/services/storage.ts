@@ -1,0 +1,349 @@
+import { EggTier, IncubatorEgg, MetaSave, RunState, SaveBundle, StarterUnlock } from '../types/pokemon';
+import { getBaseStarterId, getSpecies, INITIAL_UNLOCKED_STARTERS, STARTER_SPECIES } from '../data/species';
+import { NATURE_LIST } from '../data/natures';
+
+const META_KEY = 'roguemon_meta_v1';
+const RUN_KEY = 'roguemon_active_run_v1';
+export const SAVE_VERSION = 1;
+
+export function createDefaultMetaSave(): MetaSave {
+  const starters: Record<number, StarterUnlock> = {};
+  for (const sp of STARTER_SPECIES) {
+    const unlocked = INITIAL_UNLOCKED_STARTERS.includes(sp.id);
+    starters[sp.id] = {
+      speciesId: sp.id,
+      unlocked,
+      shinyUnlocked: false,
+      candies: unlocked ? 2 : 0,
+      costReductions: 0,
+      passiveUnlocked: false,
+      seen: unlocked,
+      caughtCount: unlocked ? 1 : 0,
+      unlockedAbilities: [sp.abilities[0]],
+      unlockedNatures: ['hardy', 'adamant', 'modest', 'timid', 'jolly', 'bold', 'calm'],
+    };
+  }
+
+  return {
+    version: SAVE_VERSION,
+    starters,
+    vouchers: 5, // Give new players 5 starter Egg Vouchers to try the Gacha!
+    eggs: [],
+    highestWaveClassic: 0,
+    highestWaveEndless: 0,
+    classicClears: 0,
+    totalRuns: 0,
+    totalCaught: INITIAL_UNLOCKED_STARTERS.length,
+    settings: {
+      muted: false,
+      volume: 0.45,
+      lowHpBeep: false,
+      haptics: true,
+      battleSpeed: 1,
+    },
+  };
+}
+
+export function loadMetaSave(): MetaSave {
+  try {
+    const raw = localStorage.getItem(META_KEY);
+    if (!raw) return createDefaultMetaSave();
+    const parsed = JSON.parse(raw) as Partial<MetaSave>;
+    const defaults = createDefaultMetaSave();
+    // Merge any newly added starter species seamlessly
+    const mergedStarters: Record<number, StarterUnlock> = { ...defaults.starters };
+    if (parsed.starters) {
+      for (const [k, v] of Object.entries(parsed.starters)) {
+        const id = Number(k);
+        if (mergedStarters[id]) {
+          mergedStarters[id] = { ...mergedStarters[id], ...v };
+        }
+      }
+    }
+    return {
+      ...defaults,
+      ...parsed,
+      starters: mergedStarters,
+      settings: { ...defaults.settings, ...(parsed.settings ?? {}) },
+    };
+  } catch {
+    return createDefaultMetaSave();
+  }
+}
+
+export function saveMetaSave(meta: MetaSave): void {
+  try {
+    localStorage.setItem(META_KEY, JSON.stringify(meta));
+  } catch {
+    // Ignore quota errors gracefully
+  }
+}
+
+export function loadActiveRun(): RunState | null {
+  try {
+    const raw = localStorage.getItem(RUN_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as RunState;
+    if (!parsed || !Array.isArray(parsed.party) || parsed.party.length === 0) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function saveActiveRun(run: RunState | null): void {
+  try {
+    if (!run) {
+      localStorage.removeItem(RUN_KEY);
+    } else {
+      localStorage.setItem(RUN_KEY, JSON.stringify({ ...run, updatedAt: Date.now() }));
+    }
+  } catch {
+    // Ignore quota errors gracefully
+  }
+}
+
+export function getEffectiveStarterCost(speciesId: number, unlock?: StarterUnlock): number {
+  const sp = getSpecies(speciesId);
+  const red = unlock?.costReductions ?? 0;
+  return Math.max(1, sp.starterCost - red);
+}
+
+export function recordSpeciesSeen(meta: MetaSave, speciesId: number): MetaSave {
+  const baseId = getBaseStarterId(speciesId);
+  const entry = meta.starters[baseId];
+  if (!entry || entry.seen) return meta;
+  return {
+    ...meta,
+    starters: {
+      ...meta.starters,
+      [baseId]: { ...entry, seen: true },
+    },
+  };
+}
+
+export function recordSpeciesCaught(
+  meta: MetaSave,
+  speciesId: number,
+  shiny: boolean,
+  candiesAwarded: number,
+  abilityId?: string,
+  natureId?: string
+): MetaSave {
+  const baseId = getBaseStarterId(speciesId);
+  const existing = meta.starters[baseId];
+  if (!existing) return meta;
+
+  const unlockedAbilities = abilityId && !existing.unlockedAbilities.includes(abilityId)
+    ? [...existing.unlockedAbilities, abilityId]
+    : existing.unlockedAbilities;
+
+  const unlockedNatures = natureId && !existing.unlockedNatures.includes(natureId)
+    ? [...existing.unlockedNatures, natureId]
+    : existing.unlockedNatures;
+
+  return {
+    ...meta,
+    totalCaught: meta.totalCaught + 1,
+    starters: {
+      ...meta.starters,
+      [baseId]: {
+        ...existing,
+        unlocked: true,
+        seen: true,
+        shinyUnlocked: existing.shinyUnlocked || shiny,
+        candies: existing.candies + candiesAwarded,
+        caughtCount: existing.caughtCount + 1,
+        unlockedAbilities,
+        unlockedNatures,
+      },
+    },
+  };
+}
+
+export function purchaseCostReduction(meta: MetaSave, speciesId: number): MetaSave | null {
+  const entry = meta.starters[speciesId];
+  if (!entry || !entry.unlocked || entry.costReductions >= 2) return null;
+  const cost = entry.costReductions === 0 ? 5 : 10;
+  if (entry.candies < cost) return null;
+  return {
+    ...meta,
+    starters: {
+      ...meta.starters,
+      [speciesId]: {
+        ...entry,
+        candies: entry.candies - cost,
+        costReductions: entry.costReductions + 1,
+      },
+    },
+  };
+}
+
+export function purchasePassiveUnlock(meta: MetaSave, speciesId: number): MetaSave | null {
+  const entry = meta.starters[speciesId];
+  if (!entry || !entry.unlocked || entry.passiveUnlocked) return null;
+  const cost = 8;
+  if (entry.candies < cost) return null;
+  return {
+    ...meta,
+    starters: {
+      ...meta.starters,
+      [speciesId]: {
+        ...entry,
+        candies: entry.candies - cost,
+        passiveUnlocked: true,
+      },
+    },
+  };
+}
+
+// === EGG GACHA ===
+const EGG_WAVES: Record<EggTier, number> = {
+  common: 5,
+  rare: 10,
+  epic: 18,
+  legendary: 30,
+  manaphy: 20,
+};
+
+export function pullEggFromGacha(
+  meta: MetaSave,
+  machine: 'shiny' | 'legendary' | 'move'
+): { meta: MetaSave; egg: IncubatorEgg } | null {
+  if (meta.vouchers <= 0) return null;
+  if (meta.eggs.length >= 24) return null;
+
+  const r = Math.random();
+  let tier: EggTier = 'common';
+  if (machine === 'legendary') {
+    if (r < 0.08) tier = 'legendary';
+    else if (r < 0.12) tier = 'manaphy';
+    else if (r < 0.30) tier = 'epic';
+    else if (r < 0.62) tier = 'rare';
+  } else {
+    if (r < 0.04) tier = 'legendary';
+    else if (r < 0.07) tier = 'manaphy';
+    else if (r < 0.22) tier = 'epic';
+    else if (r < 0.55) tier = 'rare';
+  }
+
+  let pool = STARTER_SPECIES.filter((s) => (s.eggTier ?? 'common') === tier);
+  if (pool.length === 0) pool = STARTER_SPECIES;
+  const picked = pool[Math.floor(Math.random() * pool.length)];
+  const shinyOdds = machine === 'shiny' ? 1 / 12 : 1 / 32;
+  const totalWaves = EGG_WAVES[tier];
+
+  const egg: IncubatorEgg = {
+    id: `egg_${Date.now().toString(36)}_${Math.floor(Math.random() * 9999)}`,
+    tier,
+    speciesId: picked.id,
+    wavesRemaining: totalWaves,
+    totalWaves,
+    shiny: Math.random() < shinyOdds,
+  };
+
+  return {
+    egg,
+    meta: {
+      ...meta,
+      vouchers: meta.vouchers - 1,
+      eggs: [...meta.eggs, egg],
+    },
+  };
+}
+
+export function tickEggIncubators(meta: MetaSave): {
+  meta: MetaSave;
+  hatched: Array<{ speciesId: number; shiny: boolean; tier: EggTier; candies: number }>;
+} {
+  if (meta.eggs.length === 0) return { meta, hatched: [] };
+
+  const remaining: IncubatorEgg[] = [];
+  const hatched: Array<{ speciesId: number; shiny: boolean; tier: EggTier; candies: number }> = [];
+  let updatedMeta = meta;
+
+  for (const egg of meta.eggs) {
+    const nextWaves = egg.wavesRemaining - 1;
+    if (nextWaves <= 0) {
+      const candies = egg.shiny ? 6 : egg.tier === 'legendary' ? 4 : 3;
+      const sp = getSpecies(egg.speciesId);
+      const randomNature = NATURE_LIST[Math.floor(Math.random() * NATURE_LIST.length)].id;
+      const randomAbility = sp.abilities[Math.floor(Math.random() * sp.abilities.length)];
+      updatedMeta = recordSpeciesCaught(updatedMeta, egg.speciesId, egg.shiny, candies, randomAbility, randomNature);
+      hatched.push({ speciesId: egg.speciesId, shiny: egg.shiny, tier: egg.tier, candies });
+    } else {
+      remaining.push({ ...egg, wavesRemaining: nextWaves });
+    }
+  }
+
+  return {
+    meta: { ...updatedMeta, eggs: remaining },
+    hatched,
+  };
+}
+
+// === CROSS-DEVICE JSON EXPORT / IMPORT ===
+export function buildSaveBundle(meta: MetaSave, activeRun: RunState | null): SaveBundle {
+  return {
+    version: SAVE_VERSION,
+    exportedAt: Date.now(),
+    meta,
+    activeRun,
+  };
+}
+
+export function exportSaveJson(meta: MetaSave, activeRun: RunState | null): string {
+  return JSON.stringify(buildSaveBundle(meta, activeRun), null, 2);
+}
+
+export function parseSaveJson(jsonText: string): { ok: true; bundle: SaveBundle } | { ok: false; error: string } {
+  try {
+    const parsed = JSON.parse(jsonText) as Partial<SaveBundle>;
+    if (!parsed || typeof parsed !== 'object' || !parsed.meta || typeof parsed.meta !== 'object') {
+      return { ok: false, error: 'Invalid Roguemon save file: missing meta data.' };
+    }
+    if (!parsed.meta.starters || typeof parsed.meta.starters !== 'object') {
+      return { ok: false, error: 'Invalid Roguemon save file: missing starter unlocks.' };
+    }
+    const defaults = createDefaultMetaSave();
+    const mergedStarters: Record<number, StarterUnlock> = { ...defaults.starters };
+    for (const [k, v] of Object.entries(parsed.meta.starters)) {
+      const id = Number(k);
+      if (mergedStarters[id]) {
+        mergedStarters[id] = { ...mergedStarters[id], ...v };
+      }
+    }
+    const meta: MetaSave = {
+      ...defaults,
+      ...parsed.meta,
+      starters: mergedStarters,
+      settings: { ...defaults.settings, ...(parsed.meta.settings ?? {}) },
+    };
+    const activeRun = parsed.activeRun && Array.isArray(parsed.activeRun.party) ? parsed.activeRun : null;
+    return {
+      ok: true,
+      bundle: {
+        version: parsed.version ?? SAVE_VERSION,
+        exportedAt: parsed.exportedAt ?? Date.now(),
+        meta,
+        activeRun,
+      },
+    };
+  } catch (err) {
+    return { ok: false, error: `Could not parse JSON: ${(err as Error).message}` };
+  }
+}
+
+export function downloadSaveFile(meta: MetaSave, activeRun: RunState | null): void {
+  const json = exportSaveJson(meta, activeRun);
+  const blob = new Blob([json], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const dateStr = new Date().toISOString().slice(0, 10);
+  a.href = url;
+  a.download = `roguemon-save-${dateStr}.json`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
