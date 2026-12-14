@@ -61,8 +61,11 @@ export function calculateStats(
   };
 }
 
-/** Effective Pokémon types including Custom Variant Form & Type-Shifter Core mutations */
+/** Effective Pokémon types including Active Transformation, Custom Variant Form & Type-Shifter Core mutations */
 export function getEffectiveTypes(mon: PokemonInstance): PokemonType[] {
+  if (mon.activeTransform?.overrideTypes && mon.activeTransform.overrideTypes.length > 0) {
+    return mon.activeTransform.overrideTypes;
+  }
   if (mon.typeOverrides && mon.typeOverrides.length > 0) {
     return mon.typeOverrides;
   }
@@ -135,6 +138,7 @@ export function removeHeldItem(mon: PokemonInstance, itemId: string, count = 1):
 
 export function hasAbility(mon: PokemonInstance, abilityId: string): boolean {
   if (mon.abilityId === abilityId) return true;
+  if (mon.fusion?.secondaryAbilityId === abilityId) return true;
   if (mon.passiveUnlocked) {
     const sp = getSpecies(mon.speciesId);
     if (sp.passiveAbility === abilityId) return true;
@@ -154,6 +158,7 @@ export function getEffectiveSpeed(mon: PokemonInstance): number {
   const chronoStacks = getHeldItemCount(mon, 'enchant_chrono');
   if (stormStacks > 0) spe *= 1 + stormStacks * 0.12;
   if (chronoStacks > 0) spe *= 1 + chronoStacks * 0.15;
+  if (mon.activeTransform?.statMults.spe) spe *= mon.activeTransform.statMults.spe;
   return Math.max(1, Math.floor(spe));
 }
 

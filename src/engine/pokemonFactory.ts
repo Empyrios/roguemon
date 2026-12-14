@@ -125,8 +125,21 @@ export function getDisplayName(mon: PokemonInstance): string {
 export function recalculatePokemonStats(mon: PokemonInstance): void {
   const sp = getSpecies(mon.speciesId);
   const oldMax = mon.maxHp;
+  let base = sp.baseStats;
+  if (mon.fusion) {
+    const sec = getSpecies(mon.fusion.secondarySpeciesId).baseStats;
+    const blend = (x: number, y: number) => Math.min(220, Math.round(((x + y) / 2) * 1.04));
+    base = {
+      hp: blend(base.hp, sec.hp),
+      atk: blend(base.atk, sec.atk),
+      def: blend(base.def, sec.def),
+      spa: blend(base.spa, sec.spa),
+      spd: blend(base.spd, sec.spd),
+      spe: blend(base.spe, sec.spe),
+    };
+  }
   const newStats = calculateStats(
-    sp.baseStats,
+    base,
     mon.ivs,
     mon.level,
     mon.natureId,

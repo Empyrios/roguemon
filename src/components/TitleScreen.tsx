@@ -12,6 +12,8 @@ import {
   RotateCcw,
   HelpCircle,
   Download,
+  Users,
+  Film,
 } from 'lucide-react';
 import { MetaSave, RunState } from '../types/pokemon';
 import { BIOMES } from '../data/biomes';
@@ -28,6 +30,8 @@ interface TitleScreenProps {
   onOpenPokedex: () => void;
   onOpenBackup: () => void;
   onOpenGuide: () => void;
+  onOpenMultiplayer: () => void;
+  onOpenAnimations: () => void;
   onToggleMute: () => void;
   onToggleHaptics: () => void;
   onToggleLowHpBeep: () => void;
@@ -42,6 +46,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onOpenPokedex,
   onOpenBackup,
   onOpenGuide,
+  onOpenMultiplayer,
+  onOpenAnimations,
   onToggleMute,
   onToggleHaptics,
   onToggleLowHpBeep,
@@ -279,6 +285,31 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               <FileJson className="w-5 h-5 text-emerald-400" />
               <span className="font-pixel text-[10px]">SAVE SYNC</span>
               <span className="text-[10px] text-slate-400">Win ⇄ Android</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              onClick={() => {
+                audio.unlock();
+                audio.playConfirm();
+                onOpenMultiplayer();
+              }}
+              className="pixel-btn flex items-center justify-center gap-2 bg-slate-900/90 hover:bg-slate-800 border-2 border-sky-400/70 rounded-lg p-2.5 text-sky-200 font-pixel text-[10px]"
+            >
+              <Users className="w-4 h-4 text-sky-400" />
+              CO-OP & VERSUS (2P)
+            </button>
+            <button
+              onClick={() => {
+                audio.unlock();
+                audio.playConfirm();
+                onOpenAnimations();
+              }}
+              className="pixel-btn flex items-center justify-center gap-2 bg-slate-900/90 hover:bg-slate-800 border-2 border-violet-400/70 rounded-lg p-2.5 text-violet-200 font-pixel text-[10px]"
+            >
+              <Film className="w-4 h-4 text-violet-400" />
+              ANIMATION GALLERY
             </button>
           </div>
 

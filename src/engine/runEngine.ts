@@ -10,7 +10,7 @@ import {
   RunState,
   ShinyTier,
 } from '../types/pokemon';
-import { getBiomeForWave } from '../data/biomes';
+import { getBiomeForWave, BIOMES } from '../data/biomes';
 import { getItem, ITEM_LIST, RARITY_META } from '../data/items';
 import { getSpecies } from '../data/species';
 import { getMove } from '../data/moves';
@@ -18,6 +18,9 @@ import { getAbility } from '../data/abilities';
 import { NATURES } from '../data/natures';
 import { rollRandomCustomForm } from '../data/customForms';
 import { SeededRng } from './prng';
+import { generateAdventureMap } from './mapGenerator';
+import { createInitialRival } from './rivalEngine';
+import { clearBattleTransformations } from './transformationEngine';
 import {
   addHeldItem,
   applyStatStageDelta,
@@ -220,6 +223,7 @@ export function createNewRun(
 
   const { biome, biomeWave } = getBiomeForWave(1);
   const encounter = generateEncounter(1, biome, rng, false);
+  const isAdventure = mode === 'adventure' || mode === 'coop';
 
   return {
     runId: `run_${Date.now().toString(36)}`,
@@ -241,7 +245,7 @@ export function createNewRun(
     },
     xItemStages: {},
     encounter,
-    phase: 'battle',
+    phase: isAdventure ? 'map' : 'battle',
     lootOptions: [],
     pendingMoveLearns: [],
     pendingEvolutions: [],
@@ -250,6 +254,13 @@ export function createNewRun(
     pokemonCaught: 0,
     startedAt: Date.now(),
     updatedAt: Date.now(),
+    adventureMap: isAdventure ? generateAdventureMap(1, biome.id, seed) : undefined,
+    activeEvent: null,
+    seenEventIds: [],
+    rival: createInitialRival(seed),
+    unlockedTransforms: ['tera', 'mega', 'dynamax', 'z_move'],
+    transformUsedThisBattle: false,
+    dnaSplicers: isAdventure ? 1 : 0,
   };
 }
 
@@ -648,11 +659,12 @@ export function advanceToNextWave(state: RunState): {
     state.activePartyIndex = aliveIdx !== -1 ? aliveIdx : 0;
   }
 
+  clearBattleTransformations(state);
   const rng = new SeededRng(state.rngState);
   const shinyCharmStacks = state.party.reduce((sum, p) => sum + getHeldItemCount(p, 'shiny_charm'), 0);
   state.encounter = generateEncounter(state.wave, biome, rng, state.lureWavesRemaining > 0, shinyCharmStacks);
   state.rngState = rng.state;
-  state.phase = 'battle';
+  state.phase = state.adventureMap ? 'map' : 'battle';
   state.lootOptions = [];
   state.updatedAt = Date.now();
 

@@ -113,6 +113,35 @@ export const PokemonInspectModal: React.FC<PokemonInspectProps> = ({ pokemon, la
           </div>
         )}
 
+        {/* Fusion Lineage Details */}
+        {pokemon.fusion && (
+          <div className="bg-indigo-950/60 border border-fuchsia-400/60 rounded p-2 text-xs text-fuchsia-100 flex items-center justify-between gap-2">
+            <div>
+              <div className="font-pixel text-[11px] text-fuchsia-300">
+                DNA Fusion: {pokemon.fusion.fusedName}
+              </div>
+              <div className="text-[11px] text-slate-300 mt-0.5">
+                {sp.name} + {pokemon.fusion.secondaryName} · Inherited Ability: <strong>{getAbility(pokemon.fusion.secondaryAbilityId).name}</strong>
+              </div>
+            </div>
+            <SpriteImage speciesId={pokemon.fusion.secondarySpeciesId} variant="icon" className="w-9 h-9 shrink-0" />
+          </div>
+        )}
+
+        {/* Active Transformation Details */}
+        {pokemon.activeTransform && (
+          <div className="bg-cyan-950/60 border border-cyan-400/60 rounded p-2 text-xs text-cyan-100">
+            <div className="font-pixel text-[11px] text-cyan-300">
+              Active Transformation: {pokemon.activeTransform.formName}
+            </div>
+            {pokemon.activeTransform.turnsRemaining !== undefined && (
+              <div className="text-[11px] text-slate-300">
+                Turns remaining: {pokemon.activeTransform.turnsRemaining}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Custom Form Bonus Details */}
         {form && (
           <div className="bg-fuchsia-950/40 border border-fuchsia-500/40 rounded p-2 text-xs text-fuchsia-100">
