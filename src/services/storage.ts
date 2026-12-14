@@ -1,4 +1,4 @@
-import { EggTier, IncubatorEgg, MetaSave, RunState, SaveBundle, StarterUnlock } from '../types/pokemon';
+import { EggTier, IncubatorEgg, MetaSave, RunState, SaveBundle, ShinyTier, StarterUnlock } from '../types/pokemon';
 import { getBaseStarterId, getSpecies, INITIAL_UNLOCKED_STARTERS, STARTER_SPECIES } from '../data/species';
 import { NATURE_LIST } from '../data/natures';
 
@@ -14,6 +14,7 @@ export function createDefaultMetaSave(): MetaSave {
       speciesId: sp.id,
       unlocked,
       shinyUnlocked: false,
+      unlockedShinyTiers: [],
       candies: unlocked ? 2 : 0,
       costReductions: 0,
       passiveUnlocked: false,
@@ -56,7 +57,13 @@ export function loadMetaSave(): MetaSave {
       for (const [k, v] of Object.entries(parsed.starters)) {
         const id = Number(k);
         if (mergedStarters[id]) {
-          mergedStarters[id] = { ...mergedStarters[id], ...v };
+          mergedStarters[id] = {
+            ...mergedStarters[id],
+            ...v,
+            // Ensure newly added default starters are unlocked on existing saves too!
+            unlocked: Boolean(v.unlocked || INITIAL_UNLOCKED_STARTERS.includes(id)),
+            seen: Boolean(v.seen || v.unlocked || INITIAL_UNLOCKED_STARTERS.includes(id)),
+          };
         }
       }
     }
@@ -128,7 +135,8 @@ export function recordSpeciesCaught(
   shiny: boolean,
   candiesAwarded: number,
   abilityId?: string,
-  natureId?: string
+  natureId?: string,
+  shinyTier: ShinyTier = shiny ? 1 : 0
 ): MetaSave {
   const baseId = getBaseStarterId(speciesId);
   const existing = meta.starters[baseId];
@@ -142,6 +150,10 @@ export function recordSpeciesCaught(
     ? [...existing.unlockedNatures, natureId]
     : existing.unlockedNatures;
 
+  const prevTiers = existing.unlockedShinyTiers ?? (existing.shinyUnlocked ? [1] : []);
+  const unlockedShinyTiers: ShinyTier[] =
+    shinyTier > 0 && !prevTiers.includes(shinyTier) ? [...prevTiers, shinyTier].sort() : prevTiers;
+
   return {
     ...meta,
     totalCaught: meta.totalCaught + 1,
@@ -151,7 +163,8 @@ export function recordSpeciesCaught(
         ...existing,
         unlocked: true,
         seen: true,
-        shinyUnlocked: existing.shinyUnlocked || shiny,
+        shinyUnlocked: existing.shinyUnlocked || shiny || shinyTier > 0,
+        unlockedShinyTiers,
         candies: existing.candies + candiesAwarded,
         caughtCount: existing.caughtCount + 1,
         unlockedAbilities,

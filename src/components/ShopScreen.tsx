@@ -194,7 +194,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                         style={{ width: `${hpPct}%` }}
                       />
                     </div>
-                    <div className="flex justify-between text-[9px] font-mono text-slate-300 mt-0.5">
+                    <div className="flex justify-between text-[9px] font-pixel text-slate-300 mt-0.5">
                       <span>{mon.hp}/{mon.maxHp}</span>
                       {mon.status && <span className="text-rose-400 font-pixel">{mon.status}</span>}
                     </div>
@@ -250,7 +250,11 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                   className="pixel-btn flex flex-col justify-between bg-slate-950/80 hover:bg-slate-800 disabled:opacity-40 border border-slate-700 hover:border-amber-400 rounded p-2 text-left"
                 >
                   <div className="flex items-center justify-between gap-1 w-full">
-                    <span className="text-base leading-none">{item.icon}</span>
+                    {item.spriteUrl ? (
+                      <img src={item.spriteUrl} alt={item.name} className="w-6 h-6 pixelated" />
+                    ) : (
+                      <span className="text-base leading-none">{item.icon}</span>
+                    )}
                     <span className="font-pixel text-[10px] text-amber-300">{item.shopPrice}G</span>
                   </div>
                   <div className="font-pixel text-[10px] text-white mt-1 truncate w-full">{item.name}</div>
@@ -298,7 +302,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                   onClick={() => handleClaim(opt.id)}
                   className={`pixel-btn bg-gradient-to-b ${rm.bg} border-2 ${rm.border} shadow-lg ${rm.glow} hover:brightness-110 rounded-xl p-3.5 flex flex-col items-center text-center gap-2`}
                 >
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1 flex-wrap justify-center">
                     <span className={`px-2 py-0.5 rounded font-pixel text-[9px] uppercase ${rm.badge}`}>
                       {rm.label} TIER
                     </span>
@@ -307,8 +311,17 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                         MUTATOR
                       </span>
                     )}
+                    {item.category === 'enchant' && (
+                      <span className="px-1.5 py-0.5 rounded font-pixel text-[9px] uppercase bg-cyan-500 text-slate-950">
+                        ENCHANT
+                      </span>
+                    )}
                   </div>
-                  <div className="text-4xl my-1">{item.icon}</div>
+                  {item.spriteUrl ? (
+                    <img src={item.spriteUrl} alt={item.name} className="w-12 h-12 pixelated my-1" />
+                  ) : (
+                    <div className="text-4xl my-1">{item.icon}</div>
+                  )}
                   <div className="font-pixel text-xs sm:text-sm text-white">
                     {opt.quantity > 1 ? `${opt.quantity}x ` : ''}
                     {item.name}

@@ -166,6 +166,7 @@ export interface SpeciesDef {
 }
 
 export type Gender = 'M' | 'F' | 'N';
+export type ShinyTier = 0 | 1 | 2 | 3;
 
 export interface VolatileState {
   confusionTurns: number;
@@ -197,6 +198,7 @@ export interface PokemonInstance {
   passiveUnlocked: boolean;
   gender: Gender;
   shiny: boolean;
+  shinyTier?: ShinyTier;
   customFormId?: CustomFormId;
   typeOverrides?: PokemonType[];
   statMultipliers?: Partial<Record<StatKey, number>>;
@@ -217,9 +219,16 @@ export type BiomeId =
   | 'plains'
   | 'forest'
   | 'lake'
+  | 'beach'
+  | 'desert'
   | 'cave'
+  | 'swamp'
+  | 'dojo'
+  | 'snowfield'
   | 'volcano'
   | 'power_plant'
+  | 'graveyard'
+  | 'fairy_glade'
   | 'abyss'
   | 'space';
 
@@ -250,6 +259,7 @@ export type ItemCategory =
   | 'held_berry'
   | 'held_type'
   | 'held_utility'
+  | 'enchant'
   | 'x_item'
   | 'meta'
   | 'candy'
@@ -263,7 +273,11 @@ export interface ItemDef {
   shopPrice?: number; // if available in guaranteed top shop
   description: string;
   icon: string; // emoji or short code
+  spriteUrl?: string; // real official item sprite (e.g. Pokéballs)
   color: string;
+  // Enchantment visual aura metadata
+  enchantAuraColor?: string;
+  enchantShortTag?: string;
   // Functional metadata
   healAmount?: number; // flat HP or 9999 for full
   healPercent?: number;
@@ -310,6 +324,7 @@ export interface ActiveEncounter {
   activeEnemyIndex: number;
   canCatch: boolean;
   lureActive?: boolean;
+  turnCount?: number;
 }
 
 export type RunPhase =
@@ -374,6 +389,7 @@ export interface StarterUnlock {
   speciesId: number;
   unlocked: boolean;
   shinyUnlocked: boolean;
+  unlockedShinyTiers?: ShinyTier[];
   candies: number;
   costReductions: number; // 0, 1, or 2
   passiveUnlocked: boolean;
@@ -398,7 +414,7 @@ export interface MetaSave {
     volume: number;
     lowHpBeep: boolean;
     haptics: boolean;
-    battleSpeed: 1 | 2;
+    battleSpeed: 1 | 2 | 4;
   };
 }
 
@@ -454,7 +470,7 @@ export type BattleEvent =
   | { type: 'MISS'; side: 'player' | 'enemy'; moveName: string }
   | { type: 'BALL_THROW'; ballId: string; ballName: string }
   | { type: 'BALL_SHAKE'; shakeNumber: number }
-  | { type: 'CAUGHT'; speciesId: number; name: string; shiny: boolean; customFormId?: CustomFormId; candiesAwarded: number }
+  | { type: 'CAUGHT'; speciesId: number; name: string; shiny: boolean; shinyTier?: ShinyTier; customFormId?: CustomFormId; candiesAwarded: number }
   | { type: 'BALL_BROKE_FREE'; name: string }
   | { type: 'FAINT'; side: 'player' | 'enemy'; pokemonUid: string; name: string }
   | { type: 'EXP_GAIN'; pokemonUid: string; name: string; amount: number; newExp: number; nextLevelExp: number }

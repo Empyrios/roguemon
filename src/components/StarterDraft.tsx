@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowLeft, Sparkles, Search, Plus, Trash2, Zap, ShieldCheck, Play } from 'lucide-react';
-import { Gender, MetaSave, RunMode } from '../types/pokemon';
+import { Gender, MetaSave, RunMode, ShinyTier } from '../types/pokemon';
 import { STARTER_SPECIES, getSpecies } from '../data/species';
 import { getAbility } from '../data/abilities';
 import { NATURES } from '../data/natures';
@@ -38,9 +38,9 @@ export const StarterDraft: React.FC<StarterDraftProps> = ({
   const [focusedId, setFocusedId] = useState<number>(1);
   const [team, setTeam] = useState<StarterDraftSelection[]>([]);
 
-  // Per-species customization state (shiny, nature, ability, gender)
+  // Per-species customization state (shinyTier 0..3, nature, ability, gender)
   const [customs, setCustoms] = useState<
-    Record<number, { shiny: boolean; natureId: string; abilityId: string; gender: Gender }>
+    Record<number, { shiny: boolean; shinyTier: ShinyTier; natureId: string; abilityId: string; gender: Gender }>
   >({});
 
   useKeyboardNav({
@@ -55,8 +55,15 @@ export const StarterDraft: React.FC<StarterDraftProps> = ({
     if (existing) return existing;
     const sp = getSpecies(speciesId);
     const unlock = meta.starters[speciesId];
+    const highestTier: ShinyTier =
+      unlock?.unlockedShinyTiers && unlock.unlockedShinyTiers.length > 0
+        ? unlock.unlockedShinyTiers[unlock.unlockedShinyTiers.length - 1]
+        : unlock?.shinyUnlocked
+          ? 1
+          : 0;
     return {
-      shiny: Boolean(unlock?.shinyUnlocked),
+      shiny: highestTier > 0,
+      shinyTier: highestTier,
       natureId: unlock?.unlockedNatures[0] ?? 'hardy',
       abilityId: unlock?.unlockedAbilities[0] ?? sp.abilities[0],
       gender: 'M' as Gender,
@@ -65,7 +72,7 @@ export const StarterDraft: React.FC<StarterDraftProps> = ({
 
   const updateCustom = (
     speciesId: number,
-    patch: Partial<{ shiny: boolean; natureId: string; abilityId: string; gender: Gender }>
+    patch: Partial<{ shiny: boolean; shinyTier: ShinyTier; natureId: string; abilityId: string; gender: Gender }>
   ) => {
     const next = { ...getCustom(speciesId), ...patch };
     setCustoms((prev) => ({ ...prev, [speciesId]: next }));
@@ -126,7 +133,8 @@ export const StarterDraft: React.FC<StarterDraftProps> = ({
       ...prev,
       {
         speciesId,
-        shiny: c.shiny && unlock.shinyUnlocked,
+        shiny: c.shinyTier > 0,
+        shinyTier: c.shinyTier,
         natureId: c.natureId,
         abilityId: c.abilityId,
         gender: c.gender,
@@ -298,7 +306,7 @@ export const StarterDraft: React.FC<StarterDraftProps> = ({
                   )}
                   <SpriteImage
                     speciesId={sp.id}
-                    shiny={Boolean(unlock?.shinyUnlocked && getCustom(sp.id).shiny)}
+                    shinyTier={getCustom(sp.id).shinyTier}
                     className={`w-12 h-12 sm:w-14 sm:h-14 mt-2 ${!unlocked ? 'brightness-0' : ''}`}
                   />
                   <div className="font-pixel text-[10px] text-white truncate w-full">{sp.name}</div>
@@ -315,7 +323,7 @@ export const StarterDraft: React.FC<StarterDraftProps> = ({
             <div className="w-16 h-16 bg-slate-950 rounded-lg border border-slate-700 flex items-center justify-center shrink-0">
               <SpriteImage
                 speciesId={focusedSpecies.id}
-                shiny={Boolean(focusedUnlock?.shinyUnlocked && focusedCustom.shiny)}
+                shinyTier={focusedCustom.shinyTier}
                 className={`w-14 h-14 ${!focusedUnlock?.unlocked ? 'brightness-0' : ''}`}
               />
             </div>
@@ -401,16 +409,29 @@ export const StarterDraft: React.FC<StarterDraftProps> = ({
                 </button>
 
                 <button
-                  disabled={!focusedUnlock.shinyUnlocked}
-                  onClick={() => updateCustom(focusedId, { shiny: !focusedCustom.shiny })}
+                  onClick={() => {
+                    audio.playBlip();
+                    const nextTier = ((focusedCustom.shinyTier + 1) % 4) as ShinyTier;
+                    updateCustom(focusedId, { shinyTier: nextTier, shiny: nextTier > 0 });
+                  }}
                   className={`border rounded py-1.5 font-pixel text-[11px] flex items-center justify-center gap-1 ${
-                    focusedUnlock.shinyUnlocked && focusedCustom.shiny
-                      ? 'bg-amber-500/20 border-amber-400 text-amber-300'
-                      : 'bg-slate-800 border-slate-700 text-slate-400 disabled:opacity-40'
+                    focusedCustom.shinyTier === 3
+                      ? 'bg-rose-500/20 border-rose-400 text-rose-300'
+                      : focusedCustom.shinyTier === 2
+                        ? 'bg-sky-500/20 border-sky-400 text-sky-300'
+                        : focusedCustom.shinyTier === 1
+                          ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                          : 'bg-slate-800 border-slate-700 text-slate-300'
                   }`}
                 >
                   <Sparkles className="w-3.5 h-3.5" />
-                  {focusedUnlock.shinyUnlocked ? (focusedCustom.shiny ? 'Shiny ON' : 'Shiny OFF') : 'No Shiny'}
+                  {focusedCustom.shinyTier === 0
+                    ? 'Shiny: OFF'
+                    : focusedCustom.shinyTier === 1
+                      ? 'Shiny ★'
+                      : focusedCustom.shinyTier === 2
+                        ? 'Custom ★★'
+                        : 'Epic ★★★'}
                 </button>
               </div>
 

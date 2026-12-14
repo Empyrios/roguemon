@@ -124,7 +124,8 @@ export const App: React.FC = () => {
           Boolean(result.caughtShiny),
           result.candiesAwarded ?? 2,
           enemyMon?.abilityId,
-          enemyMon?.natureId
+          enemyMon?.natureId,
+          enemyMon?.shinyTier ?? (result.caughtShiny ? 1 : 0)
         )
       );
     }
@@ -377,7 +378,10 @@ export const App: React.FC = () => {
               onEventsFinished={handleEventsFinished}
               onToggleMute={() => updateSettings({ muted: !meta.settings.muted })}
               onToggleSpeed={() =>
-                updateSettings({ battleSpeed: meta.settings.battleSpeed === 1 ? 2 : 1 })
+                updateSettings({
+                  battleSpeed:
+                    meta.settings.battleSpeed === 1 ? 2 : meta.settings.battleSpeed === 2 ? 4 : 1,
+                })
               }
               onOpenBackup={() => setShowBackup(true)}
               onReturnToTitle={() => setScreen('title')}

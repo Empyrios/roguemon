@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="public/icons/icon.svg" alt="Roguemon Logo" width="88" height="88" />
+<img src="public/icons/logo.jpg" alt="Roguemon Logo" width="120" height="120" style="border-radius: 16px;" />
 
 # ROGUEMON
 

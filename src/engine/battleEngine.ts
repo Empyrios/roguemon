@@ -13,6 +13,7 @@ import { getMove } from '../data/moves';
 import { getTypeEffectiveness } from '../data/typesChart';
 import { getItem, ITEMS } from '../data/items';
 import { getCustomForm } from '../data/customForms';
+import { DARK_BIOMES } from '../data/biomes';
 import { SeededRng } from './prng';
 import {
   applyStatStageDelta,
@@ -187,8 +188,12 @@ export function calculateDamage(
     return { damage: 0, effectiveness: 0, isCrit: false };
   }
 
-  // Critical hit check
-  let critStage = (move.critRatio ?? 1) - 1 + getHeldItemCount(attacker, 'scope_lens');
+  // Critical hit check (+ Scope Lens & Crit Prism enchant)
+  let critStage =
+    (move.critRatio ?? 1) -
+    1 +
+    getHeldItemCount(attacker, 'scope_lens') +
+    getHeldItemCount(attacker, 'enchant_crit_prism');
   const critRates = [1 / 24, 1 / 8, 1 / 2, 1];
   const critProb = critRates[Math.min(critStage, critRates.length - 1)];
   const isCrit = rng.chance(critProb);
@@ -268,9 +273,40 @@ export function calculateDamage(
   // Effectiveness
   mod *= effectiveness;
 
-  // Crit
+  // Crit (+ Crit Prism enchant bonus damage)
   if (isCrit) {
-    mod *= hasAbility(attacker, 'sniper') ? 2.25 : 1.5;
+    const critPrismStacks = getHeldItemCount(attacker, 'enchant_crit_prism');
+    const baseCrit = hasAbility(attacker, 'sniper') ? 2.25 : 1.5;
+    mod *= baseCrit + critPrismStacks * 0.2;
+  }
+
+  // Stackable Enchantment Offensive & Defensive Modifiers
+  const solarStacks = getHeldItemCount(attacker, 'enchant_solar_ember');
+  if (solarStacks > 0 && move.type === 'fire') mod *= 1 + solarStacks * 0.15;
+
+  const frostStacks = getHeldItemCount(attacker, 'enchant_frostbite');
+  if (frostStacks > 0 && move.type === 'ice') mod *= 1 + frostStacks * 0.15;
+
+  const venomStacks = getHeldItemCount(attacker, 'enchant_venom_core');
+  if (venomStacks > 0 && defender.status !== null) mod *= 1 + venomStacks * 0.15;
+
+  const execStacks = getHeldItemCount(attacker, 'enchant_executioner');
+  if (execStacks > 0 && defender.hp <= defender.maxHp * 0.4) {
+    mod *= 1 + execStacks * 0.22;
+  }
+
+  const berserkStacks = getHeldItemCount(attacker, 'enchant_berserker');
+  if (berserkStacks > 0) {
+    const missingRatio = Math.max(0, 1 - attacker.hp / Math.max(1, attacker.maxHp));
+    mod *= 1 + missingRatio * berserkStacks * 0.35;
+  }
+
+  const chaosStacks = getHeldItemCount(attacker, 'enchant_chaos_sigil');
+  if (chaosStacks > 0) mod *= 1 + chaosStacks * 0.12;
+
+  const aegisStacks = getHeldItemCount(defender, 'enchant_aegis');
+  if (aegisStacks > 0) {
+    mod *= Math.max(0.55, 1 - aegisStacks * 0.1);
   }
 
   // Defensive abilities
@@ -537,6 +573,8 @@ function executeSingleAttack(
     const stageNet = attacker.statStages.acc - defender.statStages.eva;
     acc *= getAccuracyStageMultiplier(stageNet);
     if (hasAbility(defender, 'sand_veil')) acc *= 0.9;
+    const chronoDef = getHeldItemCount(defender, 'enchant_chrono');
+    if (chronoDef > 0) acc *= Math.max(0.65, 1 - chronoDef * 0.07);
     if (!rng.chance(Math.min(1, acc / 100))) {
       events.push({ type: 'MISS', side: attackerSide, moveName: move.name });
       events.push({ type: 'MESSAGE', text: `${atkName}'s ${move.name} missed!` });
@@ -613,10 +651,21 @@ function executeSingleAttack(
     return;
   }
 
-  // Damaging Move (supports Multi-Hit + Multi-Lens held item!)
+  // Damaging Move (supports Multi-Hit + Multi-Lens + Arcane Echo enchant!)
   const multiLensStacks = getHeldItemCount(attacker, 'multi_lens');
+  const echoStacks = getHeldItemCount(attacker, 'enchant_arcane_echo');
+  const triggeredEcho = echoStacks > 0 && rng.chance(Math.min(0.75, echoStacks * 0.18));
   const baseHits = move.multiHit ? rng.int(move.multiHit[0], move.multiHit[1]) : 1;
-  const totalHits = baseHits + multiLensStacks;
+  const totalHits = baseHits + multiLensStacks + (triggeredEcho ? 1 : 0);
+  if (triggeredEcho) {
+    events.push({
+      type: 'ITEM_TRIGGER',
+      side: attackerSide,
+      pokemonUid: attacker.uid,
+      itemName: 'Arcane Echo',
+      text: `${atkName}'s Arcane Echo resonated for a bonus strike!`,
+    });
+  }
   let totalDamageDealt = 0;
   let lastEffectiveness = 1;
 
@@ -745,8 +794,9 @@ function executeSingleAttack(
     }
     const shellBellStacks = getHeldItemCount(attacker, 'shell_bell');
     const vampiricStacks = getHeldItemCount(attacker, 'vampiric_fang');
-    if (shellBellStacks > 0 || vampiricStacks > 0) {
-      const ratio = shellBellStacks * 0.125 + vampiricStacks * 0.18;
+    const siphonStacks = getHeldItemCount(attacker, 'enchant_siphon_fang');
+    if (shellBellStacks > 0 || vampiricStacks > 0 || siphonStacks > 0) {
+      const ratio = shellBellStacks * 0.125 + vampiricStacks * 0.18 + siphonStacks * 0.15;
       const heal = Math.max(1, Math.floor(totalDamageDealt * ratio));
       attacker.hp = Math.min(attacker.maxHp, attacker.hp + heal);
       events.push({
@@ -756,23 +806,80 @@ function executeSingleAttack(
         amount: heal,
         newHp: attacker.hp,
         maxHp: attacker.maxHp,
-        reason: vampiricStacks > 0 ? 'Vampiric Fang' : 'Shell Bell',
+        reason: siphonStacks > 0 ? 'Blood Siphon' : vampiricStacks > 0 ? 'Vampiric Fang' : 'Shell Bell',
       });
     }
 
-    // Grip Claw: player steals bonus gold on hit
+    // Grip Claw & Midas Touch: player steals bonus gold on hit
     if (attackerSide === 'player') {
       const gripStacks = getHeldItemCount(attacker, 'grip_claw');
-      if (gripStacks > 0 && rng.chance(Math.min(0.5, gripStacks * 0.1))) {
-        const stolen = 35 + state.wave * 8;
+      const midasStacks = getHeldItemCount(attacker, 'enchant_midas_touch');
+      const goldProcChance = Math.min(0.75, gripStacks * 0.1 + midasStacks * 0.12);
+      if (goldProcChance > 0 && rng.chance(goldProcChance)) {
+        const stolen = 40 + state.wave * 10;
         state.gold += stolen;
         events.push({
           type: 'ITEM_TRIGGER',
           side: 'player',
           pokemonUid: attacker.uid,
-          itemName: 'Grip Claw',
-          text: `${atkName}'s Grip Claw snatched ${stolen}G!`,
+          itemName: midasStacks > 0 ? 'Midas Touch' : 'Grip Claw',
+          text: `${atkName}'s ${midasStacks > 0 ? 'Midas Touch' : 'Grip Claw'} burst ${stolen}G!`,
         });
+      }
+    }
+
+    // Thorns Mantle Enchantment: reflects physical damage back at attacker
+    if (move.category === 'physical' && defender.hp > 0) {
+      const thornsStacks = getHeldItemCount(defender, 'enchant_thorns');
+      if (thornsStacks > 0) {
+        const reflect = Math.max(1, Math.floor(totalDamageDealt * 0.15 * thornsStacks));
+        attacker.hp = Math.max(0, attacker.hp - reflect);
+        events.push({
+          type: 'DAMAGE',
+          targetSide: attackerSide,
+          targetUid: attacker.uid,
+          amount: reflect,
+          newHp: attacker.hp,
+          maxHp: attacker.maxHp,
+          isCrit: false,
+          effectiveness: 1,
+        });
+        events.push({ type: 'MESSAGE', text: `${defName}'s Thorns Mantle reflected ${reflect} damage!` });
+      }
+    }
+
+    // Elemental On-Hit Enchantment Procs (Solar Ember, Frostbite Rune, Storm Coil, Venom Sigil)
+    if (defender.hp > 0) {
+      const solarProc = getHeldItemCount(attacker, 'enchant_solar_ember');
+      if (solarProc > 0 && rng.chance(Math.min(0.6, solarProc * 0.12)) && canApplyPrimaryStatus(defender, 'BRN')) {
+        defender.status = 'BRN';
+        events.push({ type: 'STATUS_APPLIED', targetSide: defenderSide, targetUid: defender.uid, status: 'BRN' });
+        events.push({ type: 'MESSAGE', text: `${atkName}'s Solar Ember ignited ${defName}!` });
+      }
+      const frostProc = getHeldItemCount(attacker, 'enchant_frostbite');
+      if (frostProc > 0 && rng.chance(Math.min(0.5, frostProc * 0.1))) {
+        if (canApplyPrimaryStatus(defender, 'FRZ') && rng.chance(0.45)) {
+          defender.status = 'FRZ';
+          events.push({ type: 'STATUS_APPLIED', targetSide: defenderSide, targetUid: defender.uid, status: 'FRZ' });
+          events.push({ type: 'MESSAGE', text: `${atkName}'s Frostbite Rune froze ${defName}!` });
+        } else {
+          const { appliedDelta, newStage } = applyStatStageDelta(defender, 'spe', -1);
+          if (appliedDelta !== 0) {
+            events.push({ type: 'STAT_STAGE', targetSide: defenderSide, targetUid: defender.uid, stat: 'spe', delta: appliedDelta, newStage });
+          }
+        }
+      }
+      const stormProc = getHeldItemCount(attacker, 'enchant_storm_coil');
+      if (stormProc > 0 && rng.chance(Math.min(0.6, stormProc * 0.12)) && canApplyPrimaryStatus(defender, 'PAR')) {
+        defender.status = 'PAR';
+        events.push({ type: 'STATUS_APPLIED', targetSide: defenderSide, targetUid: defender.uid, status: 'PAR' });
+        events.push({ type: 'MESSAGE', text: `${atkName}'s Storm Coil paralyzed ${defName}!` });
+      }
+      const venomProc = getHeldItemCount(attacker, 'enchant_venom_core');
+      if (venomProc > 0 && rng.chance(Math.min(0.65, venomProc * 0.15)) && canApplyPrimaryStatus(defender, 'PSN')) {
+        defender.status = 'PSN';
+        events.push({ type: 'STATUS_APPLIED', targetSide: defenderSide, targetUid: defender.uid, status: 'PSN' });
+        events.push({ type: 'MESSAGE', text: `${atkName}'s Venom Sigil poisoned ${defName}!` });
       }
     }
   }
@@ -964,10 +1071,11 @@ function applyEndOfTurnEffects(
     mon.volatiles.protected = false;
     mon.volatiles.flinched = false;
 
-    // Leftovers healing
+    // Leftovers & Titan Heart healing
     const leftoversStacks = getHeldItemCount(mon, 'leftovers');
-    if (leftoversStacks > 0 && mon.hp < mon.maxHp) {
-      const heal = Math.max(1, Math.floor((mon.maxHp * leftoversStacks) / 16));
+    const titanStacks = getHeldItemCount(mon, 'enchant_titan_heart');
+    if ((leftoversStacks > 0 || titanStacks > 0) && mon.hp < mon.maxHp) {
+      const heal = Math.max(1, Math.floor(mon.maxHp * (leftoversStacks / 16 + titanStacks * 0.06)));
       mon.hp = Math.min(mon.maxHp, mon.hp + heal);
       events.push({
         type: 'HEAL',
@@ -976,8 +1084,18 @@ function applyEndOfTurnEffects(
         amount: heal,
         newHp: mon.hp,
         maxHp: mon.maxHp,
-        reason: 'Leftovers',
+        reason: titanStacks > 0 ? 'Titan Heart' : 'Leftovers',
       });
+    }
+
+    // Chaos Sigil: random +1 stat boost every turn
+    const chaosEndStacks = getHeldItemCount(mon, 'enchant_chaos_sigil');
+    if (chaosEndStacks > 0) {
+      const randomStat = rng.pick(['atk', 'def', 'spa', 'spd', 'spe'] as BattleStatKey[]);
+      const { appliedDelta, newStage } = applyStatStageDelta(mon, randomStat, 1);
+      if (appliedDelta !== 0) {
+        events.push({ type: 'STAT_STAGE', targetSide: side, targetUid: mon.uid, stat: randomStat, delta: appliedDelta, newStage });
+      }
     }
 
     // Speed Boost
@@ -1036,6 +1154,7 @@ export function resolveBattleTurn(state: RunState, action: BattleAction): TurnRe
   const events: BattleEvent[] = [{ type: 'TURN_START', turn: state.wave }];
 
   const encounter = state.encounter;
+  encounter.turnCount = (encounter.turnCount ?? 0) + 1;
   let player = state.party[state.activePartyIndex];
   let enemy = encounter.enemies[encounter.activeEnemyIndex];
 
@@ -1091,7 +1210,18 @@ export function resolveBattleTurn(state: RunState, action: BattleAction): TurnRe
     events.push({ type: 'MESSAGE', text: `You threw a ${ball.name}!` });
 
     const sp = getSpecies(enemy.speciesId);
-    const ballMult = ball.ballMultiplier ?? 1.0;
+    const enemyTypes = getEffectiveTypes(enemy);
+    let ballMult = ball.ballMultiplier ?? 1.0;
+    if (ball.id === 'quick_ball') {
+      ballMult = (encounter.turnCount ?? 1) <= 1 ? 4.0 : 1.0;
+    } else if (ball.id === 'dusk_ball') {
+      ballMult = DARK_BIOMES.has(state.biomeId) ? 3.2 : 1.2;
+    } else if (ball.id === 'net_ball') {
+      ballMult = enemyTypes.includes('water') || enemyTypes.includes('bug') ? 3.5 : 1.2;
+    } else if (ball.id === 'timer_ball') {
+      ballMult = Math.min(4.0, 1.0 + (encounter.turnCount ?? 1) * 0.4);
+    }
+
     const statusBonus =
       enemy.status === 'SLP' || enemy.status === 'FRZ'
         ? 2.0
@@ -1110,12 +1240,15 @@ export function resolveBattleTurn(state: RunState, action: BattleAction): TurnRe
     }
 
     if (caught) {
-      const candies = enemy.shiny ? 5 : enemy.isBoss ? 3 : 2;
+      const ballCandyBonus = ball.id === 'luxury_ball' ? 2 : ball.id === 'premier_ball' ? 1 : 0;
+      const candies = (enemy.shiny ? 5 : enemy.isBoss ? 3 : 2) + ballCandyBonus;
       events.push({
         type: 'CAUGHT',
         speciesId: enemy.speciesId,
         name: getDisplayName(enemy),
         shiny: enemy.shiny,
+        shinyTier: enemy.shinyTier,
+        customFormId: enemy.customFormId,
         candiesAwarded: candies,
       });
       events.push({
@@ -1253,8 +1386,20 @@ function finalizeTurn(
     events.push({ type: 'FAINT', side: 'enemy', pokemonUid: enemy.uid, name: getDisplayName(enemy) });
     events.push({ type: 'MESSAGE', text: `${getDisplayName(enemy)} fainted!` });
 
-    // Moxie / Beast Boost on player KO
+    // Moxie / Beast Boost / Soul Harvest Enchant on player KO
     if (player.hp > 0) {
+      const soulStacks = getHeldItemCount(player, 'enchant_soul_harvest');
+      if (soulStacks > 0) {
+        const heal = Math.max(1, Math.floor(player.maxHp * 0.15 * soulStacks));
+        player.hp = Math.min(player.maxHp, player.hp + heal);
+        const bestOff = player.stats.atk >= player.stats.spa ? 'atk' : 'spa';
+        const { appliedDelta, newStage } = applyStatStageDelta(player, bestOff, 1);
+        events.push({ type: 'HEAL', targetSide: 'player', targetUid: player.uid, amount: heal, newHp: player.hp, maxHp: player.maxHp, reason: 'Soul Harvest' });
+        if (appliedDelta !== 0) {
+          events.push({ type: 'STAT_STAGE', targetSide: 'player', targetUid: player.uid, stat: bestOff, delta: appliedDelta, newStage });
+        }
+        events.push({ type: 'MESSAGE', text: `${getDisplayName(player)}'s Soul Harvest restored HP and surged power!` });
+      }
       if (hasAbility(player, 'moxie')) {
         const { appliedDelta, newStage } = applyStatStageDelta(player, 'atk', 1);
         if (appliedDelta !== 0) {
@@ -1291,9 +1436,12 @@ function finalizeTurn(
       // Wave Cleared!
       const baseGold = encounter.type === 'trainer' ? 240 : encounter.type === 'boss' ? 210 : 95;
       const greedStacks = state.party.reduce((sum, p) => sum + getHeldItemCount(p, 'crown_of_greed'), 0);
+      const midasStacks = state.party.reduce((sum, p) => sum + getHeldItemCount(p, 'enchant_midas_touch'), 0);
       const enemyForm = getCustomForm(enemy.customFormId);
       const formGoldMult = enemyForm?.goldMultiplier ?? 1;
-      const goldEarned = Math.floor((baseGold + state.wave * 24) * (1 + greedStacks * 0.4) * formGoldMult);
+      const goldEarned = Math.floor(
+        (baseGold + state.wave * 24) * (1 + greedStacks * 0.4 + midasStacks * 0.35) * formGoldMult
+      );
       state.gold += goldEarned;
       events.push({ type: 'VICTORY', goldEarned });
       state.rngState = rng.state;

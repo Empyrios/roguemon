@@ -43,13 +43,28 @@ describe('Data Registry Integrity', () => {
     }
   });
 
-  it('all biomes reference valid species IDs', () => {
-    expect(BIOME_ORDER.length).toBe(9);
+  it('all 16 biomes reference valid species IDs', () => {
+    expect(BIOME_ORDER.length).toBe(16);
     for (const bId of BIOME_ORDER) {
       const b = BIOMES[bId];
       for (const id of [...b.wildPool, ...b.bossPool, ...b.trainerTeam]) {
         expect(SPECIES[id], `Missing species ${id} in biome ${bId}`).toBeDefined();
       }
+    }
+  });
+
+  it('early waves (1-10) only spawn balanced unevolved base-stage Pokémon', () => {
+    for (let seed = 1; seed <= 25; seed++) {
+      const run = createNewRun(
+        [{ speciesId: 1, shiny: false, natureId: 'modest', abilityId: 'overgrow', gender: 'M', passiveUnlocked: false }],
+        'classic',
+        seed * 1337
+      );
+      const enemy = run.encounter.enemies[0];
+      const sp = SPECIES[enemy.speciesId];
+      expect(sp.isStarterEligible).toBe(true);
+      const bst = sp.baseStats.hp + sp.baseStats.atk + sp.baseStats.def + sp.baseStats.spa + sp.baseStats.spd + sp.baseStats.spe;
+      expect(bst).toBeLessThanOrEqual(360);
     }
   });
 });

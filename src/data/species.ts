@@ -82,8 +82,9 @@ export function getSpecies(id: number): SpeciesDef {
   return SPECIES[id] ?? SPECIES[1];
 }
 
-// Default unlocked starters: ALL 27 regional starters across Gen 1-9 + Pikachu, Eevee, Pidgey, Zigzagoon
+// Default unlocked starters: 115+ iconic starters & fan-favorites across ALL 9 generations!
 export const INITIAL_UNLOCKED_STARTERS: number[] = [
+  // All 27 Regional Starters (Gen 1-9)
   1, 4, 7,       // Gen 1: Bulbasaur, Charmander, Squirtle
   152, 155, 158, // Gen 2: Chikorita, Cyndaquil, Totodile
   252, 255, 258, // Gen 3: Treecko, Torchic, Mudkip
@@ -93,5 +94,32 @@ export const INITIAL_UNLOCKED_STARTERS: number[] = [
   722, 725, 728, // Gen 7: Rowlet, Litten, Popplio
   810, 813, 816, // Gen 8: Grookey, Scorbunny, Sobble
   906, 909, 912, // Gen 9: Sprigatito, Fuecoco, Quaxly
-  25, 133, 16, 263, // Fan favorites: Pikachu, Eevee, Pidgey, Zigzagoon
+
+  // Gen 1 Fan Favorites
+  10, 13, 16, 25, 27, 29, 32, 35, 37, 39, 41, 43, 50, 52, 54, 58, 60, 63, 66, 69,
+  72, 74, 77, 79, 81, 90, 92, 95, 104, 111, 116, 120, 123, 129, 133, 147,
+
+  // Gen 2 Fan Favorites
+  172, 175, 179, 183, 194, 198, 200, 214, 215, 216, 220, 228, 231, 246,
+
+  // Gen 3 Fan Favorites
+  263, 270, 276, 278, 280, 285, 304, 309, 318, 322, 328, 333, 349, 355, 361, 363, 371, 374,
+
+  // Gen 4 Fan Favorites
+  396, 403, 418, 427, 436, 443, 447, 453, 459,
+
+  // Gen 5 Fan Favorites
+  524, 529, 532, 543, 551, 554, 559, 570, 607, 610, 624, 633, 636,
+
+  // Gen 6 Fan Favorites
+  661, 674, 679, 696, 698, 704,
+
+  // Gen 7 Fan Favorites
+  736, 744, 749, 757, 778, 782,
+
+  // Gen 8 Fan Favorites
+  821, 848, 859, 872, 885,
+
+  // Gen 9 Fan Favorites
+  921, 928, 932, 935, 957, 963, 969, 971, 996,
 ];

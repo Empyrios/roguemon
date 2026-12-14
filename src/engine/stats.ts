@@ -150,6 +150,10 @@ export function getEffectiveSpeed(mon: PokemonInstance): number {
   if (hasAbility(mon, 'swift_swim') || hasAbility(mon, 'chlorophyll')) {
     spe *= 1.25;
   }
+  const stormStacks = getHeldItemCount(mon, 'enchant_storm_coil');
+  const chronoStacks = getHeldItemCount(mon, 'enchant_chrono');
+  if (stormStacks > 0) spe *= 1 + stormStacks * 0.12;
+  if (chronoStacks > 0) spe *= 1 + chronoStacks * 0.15;
   return Math.max(1, Math.floor(spe));
 }
 

@@ -8,6 +8,7 @@ import {
   PokemonInstance,
   RunMode,
   RunState,
+  ShinyTier,
 } from '../types/pokemon';
 import { getBiomeForWave } from '../data/biomes';
 import { getItem, ITEM_LIST, RARITY_META } from '../data/items';
@@ -37,10 +38,61 @@ import {
 export interface StarterDraftSelection {
   speciesId: number;
   shiny: boolean;
+  shinyTier?: ShinyTier;
   natureId: string;
   abilityId: string;
   gender: Gender;
   passiveUnlocked: boolean;
+}
+
+function getSpeciesBst(speciesId: number): number {
+  const b = getSpecies(speciesId).baseStats;
+  return b.hp + b.atk + b.def + b.spa + b.spd + b.spe;
+}
+
+function rollShinyTier(rng: SeededRng, shinyChance: number): ShinyTier {
+  if (!rng.chance(shinyChance)) return 0;
+  const r = rng.next();
+  if (r < 0.12) return 3; // Epic Custom Shiny ★★★
+  if (r < 0.42) return 2; // Rare Custom Shiny ★★
+  return 1;               // Classic Shiny ★
+}
+
+/**
+ * Filter a biome's pool by current wave progression so early waves NEVER spawn fully-evolved beasts!
+ * - Waves 1-10: Unevolved base-stage Pokémon only (BST <= 355)
+ * - Waves 11-20: Unevolved / early-stage Pokémon (BST <= 415)
+ * - Waves 21-35: Base & mid-stage evolutions (BST <= 480)
+ * - Waves 36-55: Standard evolutions (BST <= 545)
+ * - Waves 56+: Full evolutions & Legendaries
+ */
+function filterPoolByWaveBalance(pool: number[], wave: number, isBoss: boolean): number[] {
+  let maxBst = 999;
+  let requireUnevolved = false;
+
+  if (wave <= 10) {
+    maxBst = isBoss ? 410 : 355;
+    requireUnevolved = !isBoss;
+  } else if (wave <= 20) {
+    maxBst = isBoss ? 465 : 415;
+    requireUnevolved = !isBoss;
+  } else if (wave <= 35) {
+    maxBst = isBoss ? 525 : 480;
+  } else if (wave <= 55) {
+    maxBst = isBoss ? 580 : 545;
+  }
+
+  const filtered = pool.filter((id) => {
+    const sp = getSpecies(id);
+    if (requireUnevolved && !sp.isStarterEligible) return false;
+    return getSpeciesBst(id) <= maxBst;
+  });
+
+  if (filtered.length > 0) return filtered;
+
+  // Fallback: relax unevolved constraint but keep BST cap
+  const relaxed = pool.filter((id) => getSpeciesBst(id) <= maxBst + 60);
+  return relaxed.length > 0 ? relaxed : pool;
 }
 
 export function generateEncounter(
@@ -52,14 +104,11 @@ export function generateEncounter(
 ): ActiveEncounter {
   const biomeWave = ((wave - 1) % 10) + 1;
   const charmMult = 1 + shinyCharmStacks * 0.85;
-  const shinyChance = Math.min(0.25, (lureActive ? 1 / 48 : 1 / 128) * charmMult);
+  const shinyChance = Math.min(0.28, (lureActive ? 1 / 42 : 1 / 96) * charmMult);
   // Custom Variant Forms spawn randomly with lower chances (~6% wild, ~14% boss, boosted by Lure & Shiny Charm)
   const wildFormChance = Math.min(0.35, (lureActive ? 0.1 : 0.06) * charmMult);
   const bossFormChance = Math.min(0.45, (lureActive ? 0.22 : 0.14) * charmMult);
 
-  // Every 10th wave: alternate Trainer (Rival/Gym Leader) and Boss (shielded HP bar)
-  // Wave 10 = Rival/Trainer, Wave 20 = Boss, Wave 30 = Trainer, Wave 40 = Boss...
-  // Wave 200 (Classic Finale) = Space Boss Legendary!
   if (biomeWave === 10) {
     const blockNum = Math.floor((wave - 1) / 10);
     const isTrainerWave = wave !== 200 && blockNum % 2 === 0;
@@ -73,12 +122,14 @@ export function generateEncounter(
         const spId = teamIds[i % teamIds.length];
         const monLevel = i === count - 1 ? level + 1 : Math.max(4, level - 1);
         const aceForm = i === count - 1 && rng.chance(0.18) ? rollRandomCustomForm(rng).id : undefined;
+        const sTier = rollShinyTier(rng, 1 / 256);
         enemies.push(
           createPokemonInstance({
             speciesId: spId,
             level: monLevel,
             rng,
-            shiny: rng.chance(1 / 256),
+            shiny: sTier > 0,
+            shinyTier: sTier,
             customFormId: aceForm,
           })
         );
@@ -90,18 +141,22 @@ export function generateEncounter(
         enemies,
         activeEnemyIndex: 0,
         canCatch: false,
+        turnCount: 0,
       };
     } else {
-      // Biome Boss with multi-segment shields
-      const bossSpeciesId = wave === 200 ? 384 : rng.pick(biome.bossPool);
+      // Biome Boss with multi-segment shields (wave-balanced!)
+      const balancedBossPool = filterPoolByWaveBalance(biome.bossPool, wave, true);
+      const bossSpeciesId = wave === 200 ? 384 : rng.pick(balancedBossPool);
       const bossLevel = getEnemyLevelForWave(wave, true);
       const shields = wave >= 100 ? 4 : wave >= 40 ? 3 : 2;
       const bossFormId = rng.chance(bossFormChance) ? rollRandomCustomForm(rng).id : undefined;
+      const sTier = rollShinyTier(rng, shinyChance * 1.5);
       const boss = createPokemonInstance({
         speciesId: bossSpeciesId,
         level: bossLevel,
         rng,
-        shiny: rng.chance(shinyChance * 1.5),
+        shiny: sTier > 0,
+        shinyTier: sTier,
         customFormId: bossFormId,
         isBoss: true,
         bossShields: shields,
@@ -110,21 +165,25 @@ export function generateEncounter(
         type: 'boss',
         enemies: [boss],
         activeEnemyIndex: 0,
-        canCatch: true, // catchable once shields are broken
+        canCatch: true,
+        turnCount: 0,
       };
     }
   }
 
-  // Standard wild wave (1..9)
-  const pool = lureActive && rng.chance(0.28) ? biome.bossPool : biome.wildPool;
-  const wildSpeciesId = rng.pick(pool);
+  // Standard wild wave (1..9) — strictly wave-balanced by evolution stage & BST!
+  const rawPool = lureActive && rng.chance(0.22) ? biome.bossPool : biome.wildPool;
+  const balancedWildPool = filterPoolByWaveBalance(rawPool, wave, false);
+  const wildSpeciesId = rng.pick(balancedWildPool);
   const wildLevel = getEnemyLevelForWave(wave, false);
   const wildFormId = rng.chance(wildFormChance) ? rollRandomCustomForm(rng).id : undefined;
+  const sTier = rollShinyTier(rng, shinyChance);
   const wild = createPokemonInstance({
     speciesId: wildSpeciesId,
     level: wildLevel,
     rng,
-    shiny: rng.chance(shinyChance),
+    shiny: sTier > 0,
+    shinyTier: sTier,
     customFormId: wildFormId,
   });
 
@@ -134,6 +193,7 @@ export function generateEncounter(
     activeEnemyIndex: 0,
     canCatch: true,
     lureActive,
+    turnCount: 0,
   };
 }
 
@@ -149,6 +209,7 @@ export function createNewRun(
       level: 5,
       rng,
       shiny: s.shiny,
+      shinyTier: s.shinyTier ?? (s.shiny ? 1 : 0),
       natureId: s.natureId,
       abilityId: s.abilityId,
       gender: s.gender,
@@ -176,8 +237,7 @@ export function createNewRun(
     bag: {
       poke_ball: 5,
       great_ball: 1,
-      ultra_ball: 0,
-      master_ball: 0,
+      quick_ball: 1,
     },
     xItemStages: {},
     encounter,
@@ -222,6 +282,7 @@ export function rollPostWaveLoot(state: RunState): LootOption[] {
       item.category === 'held_berry' ||
       item.category === 'held_type' ||
       item.category === 'held_utility' ||
+      item.category === 'enchant' ||
       item.category === 'x_item' ||
       item.category === 'candy' ||
       item.category === 'meta' ||
@@ -512,7 +573,12 @@ export function claimLootReward(
     return { ok: true, message: `${sp.name} leveled up to Lv. ${mon.level}!` };
   }
 
-  if (item.category === 'held_berry' || item.category === 'held_type' || item.category === 'held_utility') {
+  if (
+    item.category === 'held_berry' ||
+    item.category === 'held_type' ||
+    item.category === 'held_utility' ||
+    item.category === 'enchant'
+  ) {
     addHeldItem(mon, item.id, opt.quantity, item.maxStack ?? 5);
     return { ok: true, message: `${getSpecies(mon.speciesId).name} equipped ${item.name}!` };
   }

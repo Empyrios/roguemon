@@ -1,4 +1,4 @@
-import { BaseStats, CustomFormId, Gender, MoveSlot, PokemonInstance } from '../types/pokemon';
+import { BaseStats, CustomFormId, Gender, MoveSlot, PokemonInstance, ShinyTier } from '../types/pokemon';
 import { getSpecies } from '../data/species';
 import { getMove } from '../data/moves';
 import { NATURE_LIST } from '../data/natures';
@@ -47,6 +47,7 @@ export interface CreatePokemonOptions {
   level: number;
   rng: SeededRng;
   shiny?: boolean;
+  shinyTier?: ShinyTier;
   customFormId?: CustomFormId;
   natureId?: string;
   abilityId?: string;
@@ -100,7 +101,8 @@ export function createPokemonInstance(opts: CreatePokemonOptions): PokemonInstan
     abilityId,
     passiveUnlocked: opts.passiveUnlocked ?? false,
     gender,
-    shiny: opts.shiny ?? false,
+    shiny: Boolean(opts.shiny || (opts.shinyTier && opts.shinyTier > 0)),
+    shinyTier: opts.shinyTier ?? (opts.shiny ? 1 : 0),
     customFormId: opts.customFormId,
     status: null,
     sleepTurns: 0,

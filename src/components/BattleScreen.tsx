@@ -27,8 +27,9 @@ import {
 import { BIOMES } from '../data/biomes';
 import { getSpecies } from '../data/species';
 import { getMove } from '../data/moves';
-import { getItem } from '../data/items';
+import { getItem, ITEMS } from '../data/items';
 import { getCustomForm } from '../data/customForms';
+import { getCustomShinyStyle } from '../data/sprites';
 import { getEffectivenessLabel, getTypeEffectiveness, TYPE_COLORS } from '../data/typesChart';
 import { expForLevel, getEffectiveTypes } from '../engine/stats';
 import { SpriteImage } from './SpriteImage';
@@ -88,7 +89,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
   const [enemyHit, setEnemyHit] = useState(false);
   const [screenShake, setScreenShake] = useState(false);
   const [floatingTexts, setFloatingTexts] = useState<FloatingHitText[]>([]);
-  const [ballAnim, setBallAnim] = useState<{ active: boolean; shakes: number; caught: boolean } | null>(null);
+  const [ballAnim, setBallAnim] = useState<{ active: boolean; ballId: string; shakes: number; caught: boolean } | null>(null);
   const floatIdRef = useRef(1);
 
   const biome = BIOMES[run.biomeId];
@@ -136,8 +137,9 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
     let cancelled = false;
     setIsAnimating(true);
 
-    const speedDiv = meta.settings.battleSpeed === 2 ? 0.55 : 1;
-    const wait = (ms: number) => new Promise((r) => setTimeout(r, Math.max(60, ms * speedDiv)));
+    const speedDiv =
+      meta.settings.battleSpeed === 4 ? 0.22 : meta.settings.battleSpeed === 2 ? 0.52 : 1;
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, Math.max(35, ms * speedDiv)));
 
     const pushFloat = (side: 'player' | 'enemy', text: string, color: string) => {
       const id = ++floatIdRef.current;
@@ -233,21 +235,31 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
 
           case 'BALL_THROW':
             audio.playBallThrow();
-            setBallAnim({ active: true, shakes: 0, caught: false });
+            setBallAnim({ active: true, ballId: ev.ballId, shakes: 0, caught: false });
             await wait(450);
             break;
 
           case 'BALL_SHAKE':
             audio.playBallShake();
             haptics.ballShake();
-            setBallAnim({ active: true, shakes: ev.shakeNumber, caught: false });
+            setBallAnim((prev) => ({
+              active: true,
+              ballId: prev?.ballId ?? 'poke_ball',
+              shakes: ev.shakeNumber,
+              caught: false,
+            }));
             await wait(520);
             break;
 
           case 'CAUGHT':
             audio.playBallCatch();
             haptics.caught();
-            setBallAnim({ active: true, shakes: 3, caught: true });
+            setBallAnim((prev) => ({
+              active: true,
+              ballId: prev?.ballId ?? 'poke_ball',
+              shakes: 3,
+              caught: true,
+            }));
             await wait(750);
             setBallAnim(null);
             break;
@@ -348,7 +360,29 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
   const hpBarColor = (pct: number) =>
     pct > 50 ? 'bg-emerald-400' : pct > 22 ? 'bg-amber-400' : 'bg-rose-500';
 
-  const ballIds = ['poke_ball', 'great_ball', 'ultra_ball', 'master_ball'] as const;
+  const allBallIds = [
+    'poke_ball',
+    'premier_ball',
+    'great_ball',
+    'net_ball',
+    'dusk_ball',
+    'quick_ball',
+    'timer_ball',
+    'luxury_ball',
+    'ultra_ball',
+    'master_ball',
+  ] as const;
+  // Only show Pokéballs currently owned in inventory!
+  const ownedBallIds = allBallIds.filter((id) => (run.bag[id] ?? 0) > 0);
+
+  // Active stackable Enchantments on player Pokémon (for visible battle aura & rune icons!)
+  const playerEnchants = player.heldItems
+    .map((h) => ({ item: ITEMS[h.itemId], count: h.count }))
+    .filter((x) => x.item?.category === 'enchant');
+  const primaryEnchantAura = playerEnchants[0]?.item.enchantAuraColor;
+
+  const playerShinyStyle = getCustomShinyStyle(player.speciesId, player.shinyTier ?? (player.shiny ? 1 : 0));
+  const enemyShinyStyle = getCustomShinyStyle(enemy.speciesId, enemy.shinyTier ?? (enemy.shiny ? 1 : 0));
 
   return (
     <div className="h-[100dvh] w-full flex flex-col bg-slate-950 safe-top safe-bottom safe-x overflow-hidden select-none">
@@ -380,11 +414,13 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
               onToggleSpeed();
             }}
             className={`min-h-[38px] px-2 rounded border font-pixel text-[10px] flex items-center gap-1 ${
-              meta.settings.battleSpeed === 2
-                ? 'bg-amber-500/20 border-amber-400 text-amber-300'
-                : 'bg-slate-800 border-slate-700 text-slate-300'
+              meta.settings.battleSpeed === 4
+                ? 'bg-fuchsia-500/25 border-fuchsia-400 text-fuchsia-200'
+                : meta.settings.battleSpeed === 2
+                  ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                  : 'bg-slate-800 border-slate-700 text-slate-300'
             }`}
-            title="Battle Speed"
+            title="Cycle Battle Speed (1x / 2x / 4x)"
           >
             <FastForward className="w-3.5 h-3.5" />
             {meta.settings.battleSpeed}x
@@ -445,7 +481,11 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
               <div className="flex items-center justify-between gap-1">
                 <div className="flex items-center gap-1 min-w-0">
                   <span className="font-pixel text-xs sm:text-sm text-white truncate">{enemyDisplayName}</span>
-                  {enemy.shiny && <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />}
+                  {enemyShinyStyle && (
+                    <span className={`font-pixel text-[10px] shrink-0 ${enemyShinyStyle.colorClass}`} title={enemyShinyStyle.label}>
+                      {enemyShinyStyle.stars}
+                    </span>
+                  )}
                   {enemy.isBoss && (
                     <span className="px-1 py-0.5 bg-rose-600 text-white font-pixel text-[8px] rounded-sm shrink-0">
                       BOSS
@@ -502,6 +542,12 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                   })}
               </div>
 
+              {/* Enemy Pixel-Font HP Readout */}
+              <div className="flex items-center justify-between text-[10px] font-pixel text-slate-200 mt-1">
+                <span>HP</span>
+                <span>{enemy.hp}/{enemy.maxHp}</span>
+              </div>
+
               {/* Boss Shield Pips */}
               {enemy.isBoss && enemy.bossMaxShields ? (
                 <div className="flex items-center gap-1 mt-1 text-[9px] font-pixel text-rose-300">
@@ -518,9 +564,19 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
 
           {/* SPRITE ARENA (Middle) */}
           <div className="relative flex-1 flex items-center justify-between px-4 sm:px-10">
-            {/* Player Platform & Back Sprite (Bottom-Left) */}
+            {/* Player Platform & Back Sprite (Bottom-Left) + Visible Enchantment Aura */}
             <div className="relative self-end pb-1 sm:pb-3">
               <BattlePad biomeId={run.biomeId} size="player" />
+              {primaryEnchantAura && player.hp > 0 && (
+                <motion.div
+                  animate={{ scale: [0.95, 1.08, 0.95], opacity: [0.55, 0.9, 0.55] }}
+                  transition={{ duration: 1.8, repeat: Infinity }}
+                  className="absolute inset-0 -m-2 rounded-full pointer-events-none blur-md z-0"
+                  style={{
+                    background: `radial-gradient(circle, ${primaryEnchantAura} 0%, transparent 70%)`,
+                  }}
+                />
+              )}
               <motion.div
                 key={player.uid}
                 initial={{ x: -50, opacity: 0 }}
@@ -537,10 +593,27 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                   speciesId={player.speciesId}
                   variant="back"
                   shiny={player.shiny}
+                  shinyTier={player.shinyTier}
                   customFormId={player.customFormId}
                   className="w-28 h-28 sm:w-40 sm:h-40 drop-shadow-[0_6px_8px_rgba(0,0,0,0.65)]"
                 />
               </motion.div>
+              {/* Visible Enchantment Rune Strip under Player Sprite */}
+              {playerEnchants.length > 0 && player.hp > 0 && (
+                <div className="relative z-20 flex items-center justify-center gap-1 mt-0.5 flex-wrap max-w-[170px]">
+                  {playerEnchants.map(({ item, count }) => (
+                    <span
+                      key={item.id}
+                      title={`${item.name} x${count}: ${item.description}`}
+                      className="px-1 py-0.5 rounded bg-slate-950/85 border text-[9px] font-pixel text-white flex items-center gap-0.5 shadow"
+                      style={{ borderColor: item.color }}
+                    >
+                      <span>{item.icon}</span>
+                      <span>{count > 1 ? `x${count}` : item.enchantShortTag}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
 
               {/* Floating Damage / Stat Texts for Player */}
               <AnimatePresence>
@@ -574,7 +647,15 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                   transition={{ duration: 0.45 }}
                   className="w-24 h-24 sm:w-32 sm:h-32 flex flex-col items-center justify-center relative z-20"
                 >
-                  <div className="text-4xl sm:text-5xl drop-shadow-lg">🔴</div>
+                  {getItem(ballAnim.ballId).spriteUrl ? (
+                    <img
+                      src={getItem(ballAnim.ballId).spriteUrl}
+                      alt={getItem(ballAnim.ballId).name}
+                      className="w-14 h-14 sm:w-16 sm:h-16 pixelated drop-shadow-lg"
+                    />
+                  ) : (
+                    <div className="text-4xl sm:text-5xl drop-shadow-lg">{getItem(ballAnim.ballId).icon}</div>
+                  )}
                   {ballAnim.caught && (
                     <div className="font-pixel text-xs text-amber-300 mt-1 flex items-center gap-1">
                       <Sparkles className="w-4 h-4" /> CAUGHT!
@@ -598,6 +679,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                     speciesId={enemy.speciesId}
                     variant="front"
                     shiny={enemy.shiny}
+                    shinyTier={enemy.shinyTier}
                     customFormId={enemy.customFormId}
                     className="w-24 h-24 sm:w-36 sm:h-36 drop-shadow-[0_6px_8px_rgba(0,0,0,0.65)]"
                   />
@@ -630,7 +712,11 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
               <div className="flex items-center justify-between gap-1">
                 <div className="flex items-center gap-1 min-w-0">
                   <span className="font-pixel text-xs sm:text-sm text-white truncate">{playerDisplayName}</span>
-                  {player.shiny && <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />}
+                  {playerShinyStyle && (
+                    <span className={`font-pixel text-[10px] shrink-0 ${playerShinyStyle.colorClass}`} title={playerShinyStyle.label}>
+                      {playerShinyStyle.stars}
+                    </span>
+                  )}
                   {playerForm && (
                     <span className={`px-1 py-0.5 font-pixel text-[8px] rounded-sm border shrink-0 ${playerForm.badgeClass}`}>
                       {playerForm.badgeText}
@@ -663,9 +749,9 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                 />
               </div>
 
-              <div className="flex items-center justify-between text-[10px] font-mono text-slate-200 mt-0.5">
+              <div className="flex items-center justify-between text-[10px] font-pixel text-slate-200 mt-1">
                 <div className="flex items-center gap-1 overflow-x-auto">
-                  {player.heldItems.slice(0, 4).map((h) => (
+                  {player.heldItems.slice(0, 5).map((h) => (
                     <span key={h.itemId} title={`${getItem(h.itemId).name} x${h.count}`} className="text-[10px]">
                       {getItem(h.itemId).icon}
                       {h.count > 1 ? h.count : ''}
@@ -801,7 +887,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
               </div>
             )}
 
-            {/* BALL TAB */}
+            {/* BALL TAB (Only owned Pokéballs shown, using real PokéAPI item sprites!) */}
             {tab === 'ball' && (
               <div className="space-y-2">
                 {run.encounter.type === 'trainer' && (
@@ -814,35 +900,56 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                     Break all {enemy.bossShields} remaining Boss Shield(s) before throwing a Pokéball!
                   </div>
                 )}
-                <div className="grid grid-cols-2 gap-2">
-                  {ballIds.map((bId) => {
-                    const b = getItem(bId);
-                    const count = run.bag[bId] ?? 0;
-                    return (
-                      <button
-                        key={bId}
-                        disabled={isAnimating || count <= 0 || run.encounter.type === 'trainer'}
-                        onClick={() => {
-                          audio.unlock();
-                          audio.playConfirm();
-                          onAction({ type: 'BALL', ballId: bId });
-                        }}
-                        className="pixel-btn bg-slate-950 hover:bg-slate-800 disabled:opacity-40 border-2 border-slate-700 hover:border-amber-400 rounded-lg p-2.5 flex items-center justify-between gap-2"
-                      >
-                        <div className="flex items-center gap-2">
-                          <span className="text-2xl">{b.icon}</span>
-                          <div className="text-left">
-                            <div className="font-pixel text-xs text-white">{b.name}</div>
-                            <div className="text-[10px] text-slate-400">
-                              {b.ballMultiplier === 255 ? '100% Catch' : `${b.ballMultiplier}x Rate`}
+                {ownedBallIds.length === 0 ? (
+                  <div className="text-xs text-slate-400 bg-slate-950/80 border border-slate-800 rounded p-3 text-center font-pixel">
+                    No Pokéballs in inventory — buy some at the Poké Mart!
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2">
+                    {ownedBallIds.map((bId) => {
+                      const b = getItem(bId);
+                      const count = run.bag[bId] ?? 0;
+                      return (
+                        <button
+                          key={bId}
+                          disabled={isAnimating || run.encounter.type === 'trainer'}
+                          onClick={() => {
+                            audio.unlock();
+                            audio.playConfirm();
+                            onAction({ type: 'BALL', ballId: bId });
+                          }}
+                          title={b.description}
+                          className="pixel-btn bg-slate-950 hover:bg-slate-800 disabled:opacity-40 border-2 border-slate-700 hover:border-amber-400 rounded-lg p-2 flex items-center justify-between gap-2"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            {b.spriteUrl ? (
+                              <img src={b.spriteUrl} alt={b.name} className="w-8 h-8 pixelated shrink-0" />
+                            ) : (
+                              <span className="text-2xl">{b.icon}</span>
+                            )}
+                            <div className="text-left min-w-0">
+                              <div className="font-pixel text-[11px] text-white truncate">{b.name}</div>
+                              <div className="text-[9px] text-slate-400 truncate">
+                                {b.id === 'quick_ball'
+                                  ? '4x Turn 1'
+                                  : b.id === 'dusk_ball'
+                                    ? '3.2x Dark'
+                                    : b.id === 'net_ball'
+                                      ? '3.5x Wtr/Bug'
+                                      : b.id === 'timer_ball'
+                                        ? 'Up to 4x'
+                                        : b.ballMultiplier === 255
+                                          ? '100% Catch'
+                                          : `${b.ballMultiplier}x Rate`}
+                              </div>
                             </div>
                           </div>
-                        </div>
-                        <span className="font-pixel text-xs text-amber-300">x{count}</span>
-                      </button>
-                    );
-                  })}
-                </div>
+                          <span className="font-pixel text-xs text-amber-300 shrink-0">x{count}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
 
@@ -886,7 +993,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                         <div className="mt-1.5 h-1.5 bg-slate-900 rounded-full overflow-hidden">
                           <div className={`h-full ${hpBarColor(hpPct)}`} style={{ width: `${hpPct}%` }} />
                         </div>
-                        <div className="flex justify-between text-[9px] font-mono text-slate-300 mt-0.5">
+                        <div className="flex justify-between text-[9px] font-pixel text-slate-300 mt-0.5">
                           <span>{mon.hp}/{mon.maxHp}</span>
                           {mon.status && <span className="text-fuchsia-300 font-pixel">{mon.status}</span>}
                         </div>

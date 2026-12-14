@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { CustomFormId } from '../types/pokemon';
-import { getBattleSpriteChain, getPartyIconChain } from '../data/sprites';
+import { CustomFormId, ShinyTier } from '../types/pokemon';
+import { getBattleSpriteChain, getCustomShinyStyle, getPartyIconChain } from '../data/sprites';
 import { getSpecies } from '../data/species';
 import { getCustomForm } from '../data/customForms';
 
@@ -8,6 +8,7 @@ interface SpriteImageProps {
   speciesId: number;
   variant?: 'front' | 'back' | 'icon';
   shiny?: boolean;
+  shinyTier?: ShinyTier;
   customFormId?: CustomFormId;
   className?: string;
   alt?: string;
@@ -17,38 +18,47 @@ export const SpriteImage: React.FC<SpriteImageProps> = ({
   speciesId,
   variant = 'front',
   shiny = false,
+  shinyTier,
   customFormId,
   className = 'w-24 h-24',
   alt,
 }) => {
   const sp = getSpecies(speciesId);
   const form = getCustomForm(customFormId);
+  const effectiveTier: ShinyTier = shinyTier ?? (shiny ? 1 : 0);
+  const useShinyBase = effectiveTier >= 1;
+  const shinyStyle = getCustomShinyStyle(speciesId, effectiveTier);
+
   const chain =
     variant === 'icon'
-      ? getPartyIconChain(sp.id, sp.slug, shiny)
-      : getBattleSpriteChain(sp.id, sp.slug, variant, shiny);
+      ? getPartyIconChain(sp.id, sp.slug, useShinyBase)
+      : getBattleSpriteChain(sp.id, sp.slug, variant, useShinyBase);
 
   const allUrls = [chain.primary, ...chain.fallbacks];
   const [urlIndex, setUrlIndex] = useState(0);
 
   useEffect(() => {
     setUrlIndex(0);
-  }, [speciesId, variant, shiny]);
+  }, [speciesId, variant, useShinyBase]);
 
   const currentUrl = allUrls[Math.min(urlIndex, allUrls.length - 1)];
 
-  const formStyle: React.CSSProperties | undefined = form
-    ? {
-        filter: `${form.spriteFilter} drop-shadow(0 0 8px ${form.auraColor})`,
-      }
-    : undefined;
+  const filters: string[] = [];
+  if (shinyStyle && effectiveTier >= 2) {
+    filters.push(shinyStyle.filter);
+  } else if (shinyStyle && !form) {
+    filters.push(shinyStyle.filter);
+  }
+  if (form) {
+    filters.push(`${form.spriteFilter} drop-shadow(0 0 8px ${form.auraColor})`);
+  }
 
   return (
     <img
       src={currentUrl}
       alt={alt ?? (form ? `${form.name} ${sp.name}` : sp.name)}
       draggable={false}
-      style={formStyle}
+      style={filters.length > 0 ? { filter: filters.join(' ') } : undefined}
       onError={() => {
         if (urlIndex < allUrls.length - 1) {
           setUrlIndex((idx) => idx + 1);

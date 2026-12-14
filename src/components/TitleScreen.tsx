@@ -143,18 +143,25 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
       {/* Main Center Hero */}
       <div className="relative z-10 w-full max-w-xl mx-auto px-3 py-2 flex flex-col items-center gap-4 my-auto">
-        {/* Title Logo + Animated Mascots */}
+        {/* Title Logo + Rogue Pokéball Crest Emblem */}
         <div className="text-center space-y-2">
-          <div className="flex items-center justify-center gap-4 mb-1">
-            <SpriteImage speciesId={6} className="w-16 h-16 sm:w-20 sm:h-20 drop-shadow-[0_0_12px_rgba(251,146,60,0.45)]" />
-            <SpriteImage speciesId={25} shiny className="w-14 h-14 sm:w-16 sm:h-16 drop-shadow-[0_0_12px_rgba(250,204,21,0.5)]" />
-            <SpriteImage speciesId={384} className="w-16 h-16 sm:w-20 sm:h-20 drop-shadow-[0_0_12px_rgba(74,222,128,0.45)]" />
+          <div className="flex items-center justify-center gap-3 sm:gap-5 mb-1">
+            <SpriteImage speciesId={6} shinyTier={2} className="w-14 h-14 sm:w-20 sm:h-20 drop-shadow-[0_0_12px_rgba(56,189,248,0.45)]" />
+            <div className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-2xl overflow-hidden border-2 border-amber-400/80 shadow-[0_0_24px_rgba(250,204,21,0.4)] bg-slate-950 shrink-0">
+              <img
+                src="./icons/logo.jpg"
+                alt="Roguemon Emblem"
+                className="w-full h-full object-cover pixelated"
+                draggable={false}
+              />
+            </div>
+            <SpriteImage speciesId={384} shinyTier={3} className="w-14 h-14 sm:w-20 sm:h-20 drop-shadow-[0_0_12px_rgba(244,63,94,0.45)]" />
           </div>
           <h1 className="font-pixel-title text-2xl sm:text-4xl tracking-wider text-transparent bg-clip-text bg-gradient-to-r from-amber-300 via-rose-400 to-sky-400 drop-shadow">
             ROGUEMON
           </h1>
           <p className="font-pixel text-[11px] sm:text-xs text-slate-300 tracking-wide">
-            ALL 1,025 POKÉMON · GEN 1–9 · 14 CUSTOM FORMS
+            ALL 1,025 POKÉMON · 16 ARENAS · 14 FORMS · 3-TIER SHINIES
           </p>
         </div>
 
