@@ -1,9 +1,9 @@
-// Zero-Cost Cross-Device 2P Multiplayer Transport:
-// Uses PeerJS (free public WebRTC signaling) with JSON serialization + multi-STUN ICE config
-// so 6-character Room Codes work automatically across any two devices (Windows <-> Android),
-// plus BroadcastChannel for instant same-device multi-tab support.
+// Rock-Solid Zero-Cost Cross-Device 2P Multiplayer Transport:
+// Uses Trystero over redundant public MQTT-WSS relays to automatically establish
+// direct WebRTC DataChannels using ONLY the 6-character Room Code (no single point of failure!),
+// plus BroadcastChannel for instant same-device multi-tab sync.
 
-import Peer, { DataConnection } from 'peerjs';
+import { joinRoom, Room } from 'trystero';
 import { MultiplayerMode, MultiplayerRoomState } from '../engine/multiplayerEngine';
 
 export type TransportPacket =
@@ -17,21 +17,12 @@ export type TransportPacket =
 
 export type ConnectionStatus = 'connecting' | 'waiting' | 'connected' | 'error' | 'disconnected';
 
-const PEER_PREFIX = 'roguemon-room-';
-
-const ICE_CONFIG: RTCConfiguration = {
-  iceServers: [
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun.cloudflare.com:3478' },
-  ],
-};
+const APP_ID = 'roguemon-empyrios-p2p-v23';
 
 export class RoguemonTransport {
   private channel: BroadcastChannel | null = null;
-  private peer: Peer | null = null;
-  private conn: DataConnection | null = null;
-  private connectTimer: number | null = null;
+  private room: Room | null = null;
+  private sendPacketFn: ((data: string) => void) | null = null;
   private onPacket: (pkt: TransportPacket) => void;
   private onStatus: (status: ConnectionStatus, detail?: string) => void;
 
@@ -56,100 +47,64 @@ export class RoguemonTransport {
       };
     }
 
-    // 2. PeerJS automatic WebRTC P2P signaling over 6-char room code
-    this.initPeer(cleanCode, role, guestName);
-  }
-
-  private clearTimer(): void {
-    if (this.connectTimer !== null) {
-      clearTimeout(this.connectTimer);
-      this.connectTimer = null;
-    }
-  }
-
-  private initPeer(cleanCode: string, role: 'host' | 'guest', guestName?: string): void {
+    // 2. Trystero multi-relay WebRTC room (zero-server, redundant MQTT-WSS relays)
     try {
-      const targetPeerId = `${PEER_PREFIX}${cleanCode}`;
-      this.onStatus('connecting', role === 'host' ? 'Opening online room...' : `Connecting to ${cleanCode}...`);
+      this.onStatus(
+        role === 'host' ? 'waiting' : 'connecting',
+        role === 'host'
+          ? `Room ${cleanCode} is LIVE! Share code ${cleanCode} with Player 2.`
+          : `Searching for room ${cleanCode}...`
+      );
 
-      const opts = {
-        debug: 0,
-        config: ICE_CONFIG,
+      const room = joinRoom(
+        {
+          appId: APP_ID,
+          rtcConfig: {
+            iceServers: [
+              { urls: 'stun:stun.l.google.com:19302' },
+              { urls: 'stun:stun1.l.google.com:19302' },
+              { urls: 'stun:stun.cloudflare.com:3478' },
+            ],
+          },
+        },
+        cleanCode
+      );
+      this.room = room;
+
+      const pktAction = room.makeAction<string>('pkt');
+      this.sendPacketFn = (jsonStr: string) => {
+        pktAction.send(jsonStr).catch(() => {});
       };
 
-      this.peer = role === 'host' ? new Peer(targetPeerId, opts) : new Peer(opts);
-
-      this.peer.on('open', () => {
-        if (role === 'host') {
-          this.onStatus('waiting', `Room ${cleanCode} is ONLINE! Share code ${cleanCode} with Player 2.`);
-        } else {
-          // Guest immediately connects to Host's 6-char peer ID using JSON serialization (Safari/Android safe)
-          const dc = this.peer!.connect(targetPeerId, { reliable: true, serialization: 'json' });
-          this.connectTimer = window.setTimeout(() => {
-            if (!this.conn || !this.conn.open) {
-              this.onStatus(
-                'error',
-                `Could not reach Host ${cleanCode}. Make sure Host refreshed to v2.2 and sees "Room ${cleanCode} is ONLINE!"`
-              );
-            }
-          }, 10000);
-
-          this.bindConnection(dc, () => {
-            this.clearTimer();
-            this.onStatus('connected', `Connected to ${cleanCode}! Waiting for Host to click Accept...`);
-            this.send({ kind: 'JOIN_REQUEST', guestName: guestName?.trim() || 'Player 2' });
-          });
-        }
-      });
-
-      if (role === 'host') {
-        this.peer.on('connection', (incoming) => {
-          this.bindConnection(incoming, () => {
-            this.onStatus('connected', 'Player 2 connected! Check the Accept banner above.');
-          });
-        });
-      }
-
-      this.peer.on('error', (err) => {
-        this.clearTimer();
-        const msg =
-          err?.type === 'peer-unavailable'
-            ? `Room ${cleanCode} is not open yet — ask Host to create the room first and verify both players refreshed to v2.2!`
-            : err?.type === 'unavailable-id'
-              ? `Room ${cleanCode} is already open in another tab.`
-              : `Connection error (${err?.type || 'network'}): ${err?.message || 'Try refreshing both browsers.'}`;
-        this.onStatus('error', msg);
-      });
-
-      this.peer.on('disconnected', () => {
-        this.onStatus('disconnected', 'Signaling disconnected — attempting reconnect...');
+      pktAction.onMessage((raw: string) => {
         try {
-          this.peer?.reconnect();
+          const parsed = JSON.parse(raw) as TransportPacket;
+          if (parsed && typeof parsed === 'object' && 'kind' in parsed) {
+            this.onPacket(parsed);
+          }
         } catch {
-          // ignore
+          // ignore malformed packet
         }
       });
-    } catch (e) {
-      this.onStatus('error', `WebRTC init error: ${(e as Error).message}`);
-    }
-  }
 
-  private bindConnection(dc: DataConnection, onOpen: () => void): void {
-    this.conn = dc;
-    dc.on('open', onOpen);
-    dc.on('data', (raw) => {
-      if (raw && typeof raw === 'object' && 'kind' in (raw as Record<string, unknown>)) {
-        this.onPacket(raw as TransportPacket);
-      }
-    });
-    dc.on('close', () => {
-      this.clearTimer();
-      this.onStatus('disconnected', 'Partner disconnected.');
-    });
-    dc.on('error', (err) => {
-      this.clearTimer();
-      this.onStatus('error', `Data channel error: ${err?.message || 'lost peer'}`);
-    });
+      room.onPeerJoin(() => {
+        if (role === 'host') {
+          this.onStatus('connected', 'Player 2 connected! Waiting for join request...');
+        } else {
+          this.onStatus('connected', `Connected to ${cleanCode}! Waiting for Host to click Accept...`);
+          this.send({ kind: 'JOIN_REQUEST', guestName: guestName?.trim() || 'Player 2' });
+        }
+      });
+
+      room.onPeerLeave(() => {
+        this.onStatus(
+          role === 'host' ? 'waiting' : 'disconnected',
+          role === 'host' ? `Player 2 left. Room ${cleanCode} is still open.` : 'Host disconnected.'
+        );
+      });
+    } catch (err) {
+      this.onStatus('error', `P2P error: ${(err as Error).message}`);
+    }
   }
 
   public send(pkt: TransportPacket): void {
@@ -158,31 +113,23 @@ export class RoguemonTransport {
     } catch {
       // ignore
     }
-    if (this.conn && this.conn.open) {
-      try {
-        this.conn.send(pkt);
-      } catch {
-        // ignore
-      }
+    if (this.sendPacketFn) {
+      this.sendPacketFn(JSON.stringify(pkt));
     }
   }
 
   public close(): void {
-    this.clearTimer();
     try {
       this.channel?.close();
     } catch {
       // ignore
     }
     try {
-      this.conn?.close();
+      this.room?.leave();
     } catch {
       // ignore
     }
-    try {
-      this.peer?.destroy();
-    } catch {
-      // ignore
-    }
+    this.room = null;
+    this.sendPacketFn = null;
   }
 }
