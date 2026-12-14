@@ -167,6 +167,9 @@ export const MultiplayerLobbyModal: React.FC<MultiplayerLobbyModalProps> = ({
           <div className="flex items-center gap-2">
             <Users className="w-5 h-5 text-sky-400" />
             <h2 className="font-pixel text-base text-white">Online Co-op & Versus (2P)</h2>
+            <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/60 font-pixel text-[9px] text-emerald-300">
+              v2.2 P2P
+            </span>
           </div>
           <button
             onClick={() => {

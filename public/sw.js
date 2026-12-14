@@ -1,4 +1,4 @@
-const CACHE_NAME = 'roguemon-cache-v1';
+const CACHE_NAME = 'roguemon-cache-v3';
 const APP_SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png'];
 
 self.addEventListener('install', (event) => {
@@ -22,11 +22,11 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(event.request.url);
 
-  // Cache-first for Pokémon sprite CDNs and static assets
+  // Cache-first ONLY for immutable images/sprites/fonts (never stale JS/CSS!)
   if (
     url.hostname.includes('githubusercontent.com') ||
     url.hostname.includes('pokemonshowdown.com') ||
-    url.pathname.match(/\.(js|css|png|jpg|jpeg|webp|svg|gif|woff2?)$/)
+    url.pathname.match(/\.(png|jpg|jpeg|webp|svg|gif|woff2?)$/)
   ) {
     event.respondWith(
       caches.match(event.request).then(
@@ -46,7 +46,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first with cache fallback for HTML navigation
+  // Network-first with cache fallback for HTML, JS, and CSS so updates always load immediately!
   event.respondWith(
     fetch(event.request)
       .then((res) => {

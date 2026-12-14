@@ -1,6 +1,6 @@
 // Zero-Cost Cross-Device 2P Multiplayer Transport:
-// Uses PeerJS (free public WebRTC signaling) so 6-character Room Codes work automatically
-// across any two devices (Windows <-> Android <-> Friend's PC) with ZERO manual copy-paste,
+// Uses PeerJS (free public WebRTC signaling) with JSON serialization + multi-STUN ICE config
+// so 6-character Room Codes work automatically across any two devices (Windows <-> Android),
 // plus BroadcastChannel for instant same-device multi-tab support.
 
 import Peer, { DataConnection } from 'peerjs';
@@ -19,10 +19,19 @@ export type ConnectionStatus = 'connecting' | 'waiting' | 'connected' | 'error' 
 
 const PEER_PREFIX = 'roguemon-room-';
 
+const ICE_CONFIG: RTCConfiguration = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
+  ],
+};
+
 export class RoguemonTransport {
   private channel: BroadcastChannel | null = null;
   private peer: Peer | null = null;
   private conn: DataConnection | null = null;
+  private connectTimer: number | null = null;
   private onPacket: (pkt: TransportPacket) => void;
   private onStatus: (status: ConnectionStatus, detail?: string) => void;
 
@@ -51,21 +60,43 @@ export class RoguemonTransport {
     this.initPeer(cleanCode, role, guestName);
   }
 
+  private clearTimer(): void {
+    if (this.connectTimer !== null) {
+      clearTimeout(this.connectTimer);
+      this.connectTimer = null;
+    }
+  }
+
   private initPeer(cleanCode: string, role: 'host' | 'guest', guestName?: string): void {
     try {
       const targetPeerId = `${PEER_PREFIX}${cleanCode}`;
       this.onStatus('connecting', role === 'host' ? 'Opening online room...' : `Connecting to ${cleanCode}...`);
 
-      this.peer = role === 'host' ? new Peer(targetPeerId) : new Peer();
+      const opts = {
+        debug: 0,
+        config: ICE_CONFIG,
+      };
+
+      this.peer = role === 'host' ? new Peer(targetPeerId, opts) : new Peer(opts);
 
       this.peer.on('open', () => {
         if (role === 'host') {
-          this.onStatus('waiting', `Room ${cleanCode} is ONLINE! Waiting for Player 2...`);
+          this.onStatus('waiting', `Room ${cleanCode} is ONLINE! Share code ${cleanCode} with Player 2.`);
         } else {
-          // Guest immediately connects to Host's 6-char peer ID
-          const dc = this.peer!.connect(targetPeerId, { reliable: true });
+          // Guest immediately connects to Host's 6-char peer ID using JSON serialization (Safari/Android safe)
+          const dc = this.peer!.connect(targetPeerId, { reliable: true, serialization: 'json' });
+          this.connectTimer = window.setTimeout(() => {
+            if (!this.conn || !this.conn.open) {
+              this.onStatus(
+                'error',
+                `Could not reach Host ${cleanCode}. Make sure Host refreshed to v2.2 and sees "Room ${cleanCode} is ONLINE!"`
+              );
+            }
+          }, 10000);
+
           this.bindConnection(dc, () => {
-            this.onStatus('connected', `Connected to room ${cleanCode}! Waiting for Host to accept...`);
+            this.clearTimer();
+            this.onStatus('connected', `Connected to ${cleanCode}! Waiting for Host to click Accept...`);
             this.send({ kind: 'JOIN_REQUEST', guestName: guestName?.trim() || 'Player 2' });
           });
         }
@@ -74,17 +105,19 @@ export class RoguemonTransport {
       if (role === 'host') {
         this.peer.on('connection', (incoming) => {
           this.bindConnection(incoming, () => {
-            this.onStatus('connected', 'Player 2 connected over WebRTC!');
+            this.onStatus('connected', 'Player 2 connected! Check the Accept banner above.');
           });
         });
       }
 
       this.peer.on('error', (err) => {
-        const msg = err?.type === 'peer-unavailable'
-          ? `Room ${cleanCode} not found — make sure Host created the room first!`
-          : err?.type === 'unavailable-id'
-            ? `Room ${cleanCode} is already open in another tab.`
-            : `Network warning: ${err?.message || err?.type || 'Could not reach signaling server'}`;
+        this.clearTimer();
+        const msg =
+          err?.type === 'peer-unavailable'
+            ? `Room ${cleanCode} is not open yet — ask Host to create the room first and verify both players refreshed to v2.2!`
+            : err?.type === 'unavailable-id'
+              ? `Room ${cleanCode} is already open in another tab.`
+              : `Connection error (${err?.type || 'network'}): ${err?.message || 'Try refreshing both browsers.'}`;
         this.onStatus('error', msg);
       });
 
@@ -110,10 +143,12 @@ export class RoguemonTransport {
       }
     });
     dc.on('close', () => {
+      this.clearTimer();
       this.onStatus('disconnected', 'Partner disconnected.');
     });
     dc.on('error', (err) => {
-      this.onStatus('error', `Connection error: ${err?.message || 'lost peer'}`);
+      this.clearTimer();
+      this.onStatus('error', `Data channel error: ${err?.message || 'lost peer'}`);
     });
   }
 
@@ -133,6 +168,7 @@ export class RoguemonTransport {
   }
 
   public close(): void {
+    this.clearTimer();
     try {
       this.channel?.close();
     } catch {
