@@ -1,32 +1,120 @@
-// Zero-cost Peer-to-Peer Multiplayer Transport:
-// 1. BroadcastChannel for instant multi-tab / same-device sync via Room Invite Code
-// 2. Native WebRTC DataChannel (serverless copyable Offer/Answer SDP) for cross-device online play with ZERO backend!
+// Zero-Cost Cross-Device 2P Multiplayer Transport:
+// Uses PeerJS (free public WebRTC signaling) so 6-character Room Codes work automatically
+// across any two devices (Windows <-> Android <-> Friend's PC) with ZERO manual copy-paste,
+// plus BroadcastChannel for instant same-device multi-tab support.
 
-import { MultiplayerRoomState } from '../engine/multiplayerEngine';
+import Peer, { DataConnection } from 'peerjs';
+import { MultiplayerMode, MultiplayerRoomState } from '../engine/multiplayerEngine';
 
 export type TransportPacket =
   | { kind: 'SNAPSHOT'; room: MultiplayerRoomState }
   | { kind: 'JOIN_REQUEST'; guestName: string }
+  | { kind: 'JOIN_DECLINED'; reason: string }
   | { kind: 'READY_TOGGLE'; role: 'host' | 'guest'; ready: boolean }
+  | { kind: 'LAUNCH_RUN'; mode: MultiplayerMode; sharedSeed: number; roomCode: string }
   | { kind: 'ROUTE_VOTE'; role: 'host' | 'guest'; nodeId: string }
   | { kind: 'HEARTBEAT'; role: 'host' | 'guest'; ts: number };
 
+export type ConnectionStatus = 'connecting' | 'waiting' | 'connected' | 'error' | 'disconnected';
+
+const PEER_PREFIX = 'roguemon-room-';
+
 export class RoguemonTransport {
   private channel: BroadcastChannel | null = null;
-  private pc: RTCPeerConnection | null = null;
-  private dc: RTCDataChannel | null = null;
+  private peer: Peer | null = null;
+  private conn: DataConnection | null = null;
   private onPacket: (pkt: TransportPacket) => void;
+  private onStatus: (status: ConnectionStatus, detail?: string) => void;
 
-  constructor(roomCode: string, onPacket: (pkt: TransportPacket) => void) {
+  constructor(
+    roomCode: string,
+    role: 'host' | 'guest',
+    onPacket: (pkt: TransportPacket) => void,
+    onStatus: (status: ConnectionStatus, detail?: string) => void,
+    guestName?: string
+  ) {
     this.onPacket = onPacket;
+    this.onStatus = onStatus;
+    const cleanCode = roomCode.trim().toUpperCase();
+
+    // 1. BroadcastChannel for instant same-device multi-tab sync
     if (typeof BroadcastChannel !== 'undefined') {
-      this.channel = new BroadcastChannel(`roguemon_room_${roomCode.toUpperCase()}`);
+      this.channel = new BroadcastChannel(`roguemon_room_${cleanCode}`);
       this.channel.onmessage = (ev) => {
         if (ev.data && typeof ev.data === 'object' && 'kind' in ev.data) {
           this.onPacket(ev.data as TransportPacket);
         }
       };
     }
+
+    // 2. PeerJS automatic WebRTC P2P signaling over 6-char room code
+    this.initPeer(cleanCode, role, guestName);
+  }
+
+  private initPeer(cleanCode: string, role: 'host' | 'guest', guestName?: string): void {
+    try {
+      const targetPeerId = `${PEER_PREFIX}${cleanCode}`;
+      this.onStatus('connecting', role === 'host' ? 'Opening online room...' : `Connecting to ${cleanCode}...`);
+
+      this.peer = role === 'host' ? new Peer(targetPeerId) : new Peer();
+
+      this.peer.on('open', () => {
+        if (role === 'host') {
+          this.onStatus('waiting', `Room ${cleanCode} is ONLINE! Waiting for Player 2...`);
+        } else {
+          // Guest immediately connects to Host's 6-char peer ID
+          const dc = this.peer!.connect(targetPeerId, { reliable: true });
+          this.bindConnection(dc, () => {
+            this.onStatus('connected', `Connected to room ${cleanCode}! Waiting for Host to accept...`);
+            this.send({ kind: 'JOIN_REQUEST', guestName: guestName?.trim() || 'Player 2' });
+          });
+        }
+      });
+
+      if (role === 'host') {
+        this.peer.on('connection', (incoming) => {
+          this.bindConnection(incoming, () => {
+            this.onStatus('connected', 'Player 2 connected over WebRTC!');
+          });
+        });
+      }
+
+      this.peer.on('error', (err) => {
+        const msg = err?.type === 'peer-unavailable'
+          ? `Room ${cleanCode} not found — make sure Host created the room first!`
+          : err?.type === 'unavailable-id'
+            ? `Room ${cleanCode} is already open in another tab.`
+            : `Network warning: ${err?.message || err?.type || 'Could not reach signaling server'}`;
+        this.onStatus('error', msg);
+      });
+
+      this.peer.on('disconnected', () => {
+        this.onStatus('disconnected', 'Signaling disconnected — attempting reconnect...');
+        try {
+          this.peer?.reconnect();
+        } catch {
+          // ignore
+        }
+      });
+    } catch (e) {
+      this.onStatus('error', `WebRTC init error: ${(e as Error).message}`);
+    }
+  }
+
+  private bindConnection(dc: DataConnection, onOpen: () => void): void {
+    this.conn = dc;
+    dc.on('open', onOpen);
+    dc.on('data', (raw) => {
+      if (raw && typeof raw === 'object' && 'kind' in (raw as Record<string, unknown>)) {
+        this.onPacket(raw as TransportPacket);
+      }
+    });
+    dc.on('close', () => {
+      this.onStatus('disconnected', 'Partner disconnected.');
+    });
+    dc.on('error', (err) => {
+      this.onStatus('error', `Connection error: ${err?.message || 'lost peer'}`);
+    });
   }
 
   public send(pkt: TransportPacket): void {
@@ -35,79 +123,30 @@ export class RoguemonTransport {
     } catch {
       // ignore
     }
-    if (this.dc && this.dc.readyState === 'open') {
+    if (this.conn && this.conn.open) {
       try {
-        this.dc.send(JSON.stringify(pkt));
+        this.conn.send(pkt);
       } catch {
         // ignore
       }
     }
   }
 
-  /** Host creates a copyable WebRTC Offer SDP string for cross-device P2P */
-  public async createWebRtcOffer(): Promise<string> {
-    this.pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
-    this.dc = this.pc.createDataChannel('roguemon');
-    this.dc.onmessage = (ev) => {
-      try {
-        this.onPacket(JSON.parse(ev.data) as TransportPacket);
-      } catch {
-        // ignore
-      }
-    };
-    const offer = await this.pc.createOffer();
-    await this.pc.setLocalDescription(offer);
-    await this.waitForIceGathering(this.pc);
-    return btoa(JSON.stringify(this.pc.localDescription));
-  }
-
-  /** Guest accepts Host's Offer string and generates a copyable Answer string */
-  public async acceptWebRtcOffer(encodedOffer: string): Promise<string> {
-    this.pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
-    this.pc.ondatachannel = (ev) => {
-      this.dc = ev.channel;
-      this.dc.onmessage = (msg) => {
-        try {
-          this.onPacket(JSON.parse(msg.data) as TransportPacket);
-        } catch {
-          // ignore
-        }
-      };
-    };
-    const offerDesc = JSON.parse(atob(encodedOffer.trim())) as RTCSessionDescriptionInit;
-    await this.pc.setRemoteDescription(offerDesc);
-    const answer = await this.pc.createAnswer();
-    await this.pc.setLocalDescription(answer);
-    await this.waitForIceGathering(this.pc);
-    return btoa(JSON.stringify(this.pc.localDescription));
-  }
-
-  /** Host completes handshake with Guest's Answer string */
-  public async completeWebRtcAnswer(encodedAnswer: string): Promise<void> {
-    if (!this.pc) return;
-    const answerDesc = JSON.parse(atob(encodedAnswer.trim())) as RTCSessionDescriptionInit;
-    await this.pc.setRemoteDescription(answerDesc);
-  }
-
-  private waitForIceGathering(pc: RTCPeerConnection): Promise<void> {
-    return new Promise((resolve) => {
-      if (pc.iceGatheringState === 'complete') {
-        resolve();
-        return;
-      }
-      const timeout = setTimeout(resolve, 2200);
-      pc.onicegatheringstatechange = () => {
-        if (pc.iceGatheringState === 'complete') {
-          clearTimeout(timeout);
-          resolve();
-        }
-      };
-    });
-  }
-
   public close(): void {
-    this.channel?.close();
-    this.dc?.close();
-    this.pc?.close();
+    try {
+      this.channel?.close();
+    } catch {
+      // ignore
+    }
+    try {
+      this.conn?.close();
+    } catch {
+      // ignore
+    }
+    try {
+      this.peer?.destroy();
+    } catch {
+      // ignore
+    }
   }
 }

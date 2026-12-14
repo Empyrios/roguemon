@@ -1,14 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Users, Swords, Copy, Check, X, Play, Wifi } from 'lucide-react';
+import { Users, Swords, Copy, Check, X, Play, Wifi, UserCheck, UserX, Loader2 } from 'lucide-react';
 import {
   createMultiplayerRoom,
   joinMultiplayerRoom,
-  loadMultiplayerRoom,
   MultiplayerMode,
   MultiplayerRoomState,
   saveMultiplayerRoom,
 } from '../engine/multiplayerEngine';
-import { RoguemonTransport } from '../services/multiplayerTransport';
+import { ConnectionStatus, RoguemonTransport } from '../services/multiplayerTransport';
 import { audio } from '../services/audio';
 
 interface MultiplayerLobbyModalProps {
@@ -23,12 +22,12 @@ export const MultiplayerLobbyModal: React.FC<MultiplayerLobbyModalProps> = ({
   const [mode, setMode] = useState<MultiplayerMode>('coop');
   const [playerName, setPlayerName] = useState('Trainer');
   const [joinCode, setJoinCode] = useState('');
-  const [room, setRoom] = useState<MultiplayerRoomState | null>(() => loadMultiplayerRoom());
+  const [room, setRoom] = useState<MultiplayerRoomState | null>(null);
   const [role, setRole] = useState<'host' | 'guest'>('host');
   const [copied, setCopied] = useState(false);
-  const [webrtcOffer, setWebrtcOffer] = useState('');
-  const [webrtcInput, setWebrtcInput] = useState('');
+  const [connStatus, setConnStatus] = useState<ConnectionStatus>('disconnected');
   const [statusNote, setStatusNote] = useState<string | null>(null);
+  const [pendingJoinGuest, setPendingJoinGuest] = useState<string | null>(null);
   const transportRef = useRef<RoguemonTransport | null>(null);
 
   useEffect(() => {
@@ -37,23 +36,47 @@ export const MultiplayerLobbyModal: React.FC<MultiplayerLobbyModalProps> = ({
     };
   }, []);
 
-  const attachTransport = (code: string, myRole: 'host' | 'guest') => {
+  const attachTransport = (code: string, myRole: 'host' | 'guest', guestDisplayName?: string) => {
     transportRef.current?.close();
-    const tr = new RoguemonTransport(code, (pkt) => {
-      if (pkt.kind === 'SNAPSHOT') {
-        setRoom(pkt.room);
-        saveMultiplayerRoom(pkt.room);
-      } else if (pkt.kind === 'JOIN_REQUEST' && myRole === 'host') {
-        setRoom((cur) => {
-          if (!cur) return cur;
-          const updated = joinMultiplayerRoom(cur, pkt.guestName);
-          saveMultiplayerRoom(updated);
-          tr.send({ kind: 'SNAPSHOT', room: updated });
-          setStatusNote(`${pkt.guestName} joined the lobby!`);
-          return updated;
-        });
-      }
-    });
+    const tr = new RoguemonTransport(
+      code,
+      myRole,
+      (pkt) => {
+        if (pkt.kind === 'SNAPSHOT') {
+          setRoom(pkt.room);
+          saveMultiplayerRoom(pkt.room);
+          setStatusNote(
+            pkt.room.players.guest
+              ? `Connected! ${pkt.room.players.host.name} & ${pkt.room.players.guest.name} are in the lobby!`
+              : `Connected to room ${pkt.room.roomCode}!`
+          );
+        } else if (pkt.kind === 'JOIN_REQUEST' && myRole === 'host') {
+          audio.playLevelUp();
+          setPendingJoinGuest(pkt.guestName);
+          setStatusNote(`${pkt.guestName} wants to join your room! Click Accept below.`);
+        } else if (pkt.kind === 'JOIN_DECLINED' && myRole === 'guest') {
+          audio.playCancel();
+          setStatusNote(`Host declined your join request: ${pkt.reason}`);
+        } else if (pkt.kind === 'READY_TOGGLE' && myRole === 'host') {
+          setRoom((cur) => {
+            if (!cur || !cur.players.guest) return cur;
+            const updated = structuredClone(cur);
+            if (pkt.role === 'guest') updated.players.guest!.ready = pkt.ready;
+            updated.version += 1;
+            tr.send({ kind: 'SNAPSHOT', room: updated });
+            return updated;
+          });
+        } else if (pkt.kind === 'LAUNCH_RUN') {
+          audio.playConfirm();
+          onStartMultiplayerRun(pkt.mode, pkt.sharedSeed, pkt.roomCode);
+        }
+      },
+      (status, detail) => {
+        setConnStatus(status);
+        if (detail) setStatusNote(detail);
+      },
+      guestDisplayName
+    );
     transportRef.current = tr;
     return tr;
   };
@@ -63,39 +86,62 @@ export const MultiplayerLobbyModal: React.FC<MultiplayerLobbyModalProps> = ({
     const newRoom = createMultiplayerRoom(playerName, mode);
     setRoom(newRoom);
     setRole('host');
+    setPendingJoinGuest(null);
     saveMultiplayerRoom(newRoom);
     attachTransport(newRoom.roomCode, 'host');
-    setStatusNote(`Private ${mode.toUpperCase()} room ${newRoom.roomCode} created!`);
   };
 
   const handleJoinByCode = () => {
     const code = joinCode.trim().toUpperCase();
-    if (code.length < 4) return;
+    if (code.length < 4) {
+      setStatusNote('Enter the 6-character room code from the Host.');
+      return;
+    }
     audio.playConfirm();
     setRole('guest');
-    const tr = attachTransport(code, 'guest');
-    tr.send({ kind: 'JOIN_REQUEST', guestName: playerName });
-    setStatusNote(`Sent join request to room ${code}... (open Host tab or paste WebRTC offer below)`);
+    setRoom(null);
+    const tr = attachTransport(code, 'guest', playerName);
+    // Also send on BroadcastChannel immediately for same-device tabs
+    setTimeout(() => {
+      tr.send({ kind: 'JOIN_REQUEST', guestName: playerName.trim() || 'Player 2' });
+    }, 300);
   };
 
-  const handleGenerateOffer = async () => {
-    if (!transportRef.current) return;
-    const offer = await transportRef.current.createWebRtcOffer();
-    setWebrtcOffer(offer);
-    setStatusNote('WebRTC P2P Offer generated! Share it with your partner.');
+  const handleAcceptGuest = () => {
+    if (!room || !pendingJoinGuest) return;
+    audio.playConfirm();
+    const updated = joinMultiplayerRoom(room, pendingJoinGuest);
+    setRoom(updated);
+    setPendingJoinGuest(null);
+    saveMultiplayerRoom(updated);
+    transportRef.current?.send({ kind: 'SNAPSHOT', room: updated });
+    setStatusNote(`${pendingJoinGuest} joined the room! You can launch whenever ready.`);
   };
 
-  const handleAcceptOfferOrAnswer = async () => {
-    if (!webrtcInput.trim()) return;
-    if (role === 'host') {
-      await transportRef.current?.completeWebRtcAnswer(webrtcInput);
-      setStatusNote('WebRTC P2P connection established!');
-    } else {
-      const tr = transportRef.current ?? attachTransport(joinCode || 'P2P', 'guest');
-      const answer = await tr.acceptWebRtcOffer(webrtcInput);
-      setWebrtcOffer(answer);
-      setStatusNote('Generated WebRTC Answer! Send this back to the Host.');
-    }
+  const handleDeclineGuest = () => {
+    audio.playCancel();
+    transportRef.current?.send({ kind: 'JOIN_DECLINED', reason: 'Room full or declined by host.' });
+    setPendingJoinGuest(null);
+    setStatusNote('Declined join request.');
+  };
+
+  const handleToggleGuestReady = () => {
+    if (!room || !room.players.guest) return;
+    audio.playBlip();
+    const nextReady = !room.players.guest.ready;
+    transportRef.current?.send({ kind: 'READY_TOGGLE', role: 'guest', ready: nextReady });
+  };
+
+  const handleHostLaunch = () => {
+    if (!room) return;
+    audio.playConfirm();
+    transportRef.current?.send({
+      kind: 'LAUNCH_RUN',
+      mode: room.mode,
+      sharedSeed: room.sharedSeed,
+      roomCode: room.roomCode,
+    });
+    onStartMultiplayerRun(room.mode, room.sharedSeed, room.roomCode);
   };
 
   const copyText = async (txt: string) => {
@@ -120,7 +166,7 @@ export const MultiplayerLobbyModal: React.FC<MultiplayerLobbyModalProps> = ({
         <div className="flex items-center justify-between border-b border-slate-700 pb-2.5">
           <div className="flex items-center gap-2">
             <Users className="w-5 h-5 text-sky-400" />
-            <h2 className="font-pixel text-base text-white">Online Co-op & Versus Roguelite</h2>
+            <h2 className="font-pixel text-base text-white">Online Co-op & Versus (2P)</h2>
           </div>
           <button
             onClick={() => {
@@ -148,7 +194,7 @@ export const MultiplayerLobbyModal: React.FC<MultiplayerLobbyModalProps> = ({
               <Users className="w-4 h-4" /> 2P Online Co-op
             </div>
             <p className="text-[11px] text-slate-300 mt-1">
-              Double battles, shared Bosses, cooperative route voting & Pokémon trading!
+              Shared seed adventure, double battles, shared Bosses, route voting & trading!
             </p>
           </button>
           <button
@@ -164,7 +210,7 @@ export const MultiplayerLobbyModal: React.FC<MultiplayerLobbyModalProps> = ({
               <Swords className="w-4 h-4" /> Versus Roguelite
             </div>
             <p className="text-[11px] text-slate-300 mt-1">
-              Shared seed, independent builds, every-10-wave safe PvP checkpoints & anti-snowball catch-up!
+              Same seed, independent builds, safe PvP checkpoints every 10 waves!
             </p>
           </button>
         </div>
@@ -204,93 +250,98 @@ export const MultiplayerLobbyModal: React.FC<MultiplayerLobbyModalProps> = ({
           </div>
         </div>
 
+        {/* Incoming Join Request Banner (Host Accept / Decline!) */}
+        {role === 'host' && pendingJoinGuest && (
+          <div className="bg-emerald-950/90 border-2 border-emerald-400 rounded-xl p-3 flex items-center justify-between gap-2 animate-pulse">
+            <div className="text-xs text-emerald-100">
+              <div className="font-pixel text-emerald-300">INCOMING PLAYER!</div>
+              <div>
+                <strong>{pendingJoinGuest}</strong> wants to join your room!
+              </div>
+            </div>
+            <div className="flex gap-1.5 shrink-0">
+              <button
+                onClick={handleAcceptGuest}
+                className="px-3 py-2 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-pixel text-[10px] flex items-center gap-1"
+              >
+                <UserCheck className="w-3.5 h-3.5" /> Accept
+              </button>
+              <button
+                onClick={handleDeclineGuest}
+                className="px-2.5 py-2 rounded bg-rose-700 hover:bg-rose-600 text-white font-pixel text-[10px] flex items-center gap-1"
+              >
+                <UserX className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Active Room Panel */}
         {room && (
           <div className="bg-slate-950/90 border-2 border-sky-500/60 rounded-xl p-3.5 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div>
-                <div className="text-[10px] font-pixel text-sky-300 uppercase">
+                <div className="text-[10px] font-pixel text-sky-300 uppercase flex items-center gap-1.5">
+                  <Wifi className={`w-3.5 h-3.5 ${connStatus === 'connected' || connStatus === 'waiting' ? 'text-emerald-400' : 'text-amber-400'}`} />
                   {room.mode.toUpperCase()} ROOM · SEED #{room.sharedSeed.toString(16).slice(0, 6).toUpperCase()}
                 </div>
-                <div className="font-pixel text-lg text-amber-300 tracking-widest">{room.roomCode}</div>
+                <div className="font-pixel text-xl text-amber-300 tracking-widest mt-0.5">{room.roomCode}</div>
               </div>
               <button
                 onClick={() => copyText(room.roomCode)}
                 className="px-2.5 py-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 font-pixel text-[10px] text-white flex items-center gap-1"
               >
                 {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                Copy Code
+                {copied ? 'Copied!' : 'Copy Code'}
               </button>
             </div>
 
             <div className="grid grid-cols-2 gap-2 text-xs">
-              <div className="bg-slate-900 border border-emerald-500/50 rounded p-2">
-                <div className="font-pixel text-[10px] text-emerald-300">HOST</div>
+              <div className="bg-slate-900 border border-emerald-500/50 rounded p-2.5">
+                <div className="font-pixel text-[10px] text-emerald-300">HOST (P1)</div>
                 <div className="text-white font-semibold mt-0.5">{room.players.host.name}</div>
               </div>
-              <div className="bg-slate-900 border border-slate-700 rounded p-2">
-                <div className="font-pixel text-[10px] text-sky-300">GUEST</div>
-                <div className="text-slate-300 mt-0.5">
-                  {room.players.guest ? room.players.guest.name : 'Waiting for partner...'}
+              <div className={`bg-slate-900 border rounded p-2.5 ${room.players.guest ? 'border-sky-400' : 'border-slate-700'}`}>
+                <div className="font-pixel text-[10px] text-sky-300">
+                  GUEST (P2) {room.players.guest?.ready ? '· READY ✓' : ''}
+                </div>
+                <div className="text-slate-200 font-semibold mt-0.5">
+                  {room.players.guest ? room.players.guest.name : 'Share the 6-char code...'}
                 </div>
               </div>
             </div>
 
-            {/* Zero-Server Cross-Device WebRTC P2P Handshake */}
-            <details className="text-xs bg-slate-900/80 border border-slate-800 rounded p-2">
-              <summary className="cursor-pointer font-pixel text-[10px] text-slate-300 flex items-center gap-1.5">
-                <Wifi className="w-3.5 h-3.5 text-emerald-400" /> Cross-Device WebRTC P2P Pairing (Zero Server)
-              </summary>
-              <div className="mt-2 space-y-2">
-                {role === 'host' && (
-                  <button
-                    onClick={handleGenerateOffer}
-                    className="w-full py-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 font-pixel text-[10px] text-amber-300"
-                  >
-                    1. Generate P2P Offer Code
-                  </button>
-                )}
-                {webrtcOffer && (
-                  <textarea
-                    readOnly
-                    value={webrtcOffer}
-                    rows={2}
-                    onClick={(e) => (e.target as HTMLTextAreaElement).select()}
-                    className="w-full bg-slate-950 border border-slate-700 rounded p-1.5 text-[10px] font-mono text-emerald-300"
-                  />
-                )}
-                <textarea
-                  value={webrtcInput}
-                  onChange={(e) => setWebrtcInput(e.target.value)}
-                  placeholder={role === 'host' ? 'Paste Guest Answer Code here...' : 'Paste Host Offer Code here...'}
-                  rows={2}
-                  className="w-full bg-slate-950 border border-slate-700 rounded p-1.5 text-[10px] font-mono text-white"
-                />
-                <button
-                  onClick={handleAcceptOfferOrAnswer}
-                  className="w-full py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-pixel text-[10px]"
-                >
-                  Connect P2P
-                </button>
-              </div>
-            </details>
-
-            <button
-              onClick={() => {
-                audio.playConfirm();
-                onStartMultiplayerRun(room.mode, room.sharedSeed, room.roomCode);
-              }}
-              className="pixel-btn w-full flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-500 to-sky-400 hover:brightness-110 text-slate-950 font-pixel text-xs rounded-lg border-2 border-emerald-200"
-            >
-              <Play className="w-4 h-4 fill-slate-950" />
-              LAUNCH {room.mode.toUpperCase()} DRAFT (SHARED SEED)
-            </button>
+            {role === 'host' ? (
+              <button
+                onClick={handleHostLaunch}
+                className="pixel-btn w-full flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-500 to-sky-400 hover:brightness-110 text-slate-950 font-pixel text-xs rounded-lg border-2 border-emerald-200"
+              >
+                <Play className="w-4 h-4 fill-slate-950" />
+                {room.players.guest
+                  ? `LAUNCH 2P ${room.mode.toUpperCase()} TOGETHER!`
+                  : `LAUNCH ${room.mode.toUpperCase()} (SHARED SEED)`}
+              </button>
+            ) : (
+              <button
+                onClick={handleToggleGuestReady}
+                className={`pixel-btn w-full font-pixel text-xs rounded-lg border-2 ${
+                  room.players.guest?.ready
+                    ? 'bg-emerald-600 border-emerald-300 text-white'
+                    : 'bg-sky-600 hover:bg-sky-500 border-sky-300 text-white'
+                }`}
+              >
+                {room.players.guest?.ready
+                  ? 'READY ✓ — Waiting for Host to Launch...'
+                  : 'CLICK TO READY UP'}
+              </button>
+            )}
           </div>
         )}
 
         {statusNote && (
-          <div className="text-xs text-amber-200 bg-amber-950/60 border border-amber-500/40 rounded px-3 py-2">
-            {statusNote}
+          <div className="text-xs text-amber-200 bg-amber-950/60 border border-amber-500/40 rounded px-3 py-2 flex items-center gap-2">
+            {connStatus === 'connecting' && <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />}
+            <span>{statusNote}</span>
           </div>
         )}
       </div>
