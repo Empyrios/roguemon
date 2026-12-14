@@ -17,6 +17,7 @@ import { useKeyboardNav } from '../hooks/useKeyboardNav';
 
 interface StarterDraftProps {
   meta: MetaSave;
+  initialMode?: RunMode;
   onUpdateMeta: (meta: MetaSave) => void;
   onStartRun: (selections: StarterDraftSelection[], mode: RunMode) => void;
   onBack: () => void;
@@ -27,11 +28,12 @@ const MAX_PARTY = 6;
 
 export const StarterDraft: React.FC<StarterDraftProps> = ({
   meta,
+  initialMode = 'adventure',
   onUpdateMeta,
   onStartRun,
   onBack,
 }) => {
-  const [mode, setMode] = useState<RunMode>('classic');
+  const [mode, setMode] = useState<RunMode>(initialMode);
   const [query, setQuery] = useState('');
   const [genFilter, setGenFilter] = useState<number>(0); // 0 = All Gens
   const [showLocked, setShowLocked] = useState(false);
@@ -190,24 +192,26 @@ export const StarterDraft: React.FC<StarterDraftProps> = ({
           </div>
         </div>
 
-        {/* Mode Toggle */}
+        {/* Mode Toggle: Adventure (Branching Map) / Classic (200) / Endless */}
         <div className="flex items-center gap-1 bg-slate-950 p-1 rounded border border-slate-800">
-          {(['classic', 'endless'] as const).map((m) => (
+          {(['adventure', 'classic', 'endless'] as const).map((m) => (
             <button
               key={m}
               onClick={() => {
                 audio.playBlip();
                 setMode(m);
               }}
-              className={`px-2.5 py-1.5 rounded font-pixel text-[10px] uppercase ${
+              className={`px-2 py-1.5 rounded font-pixel text-[10px] uppercase ${
                 mode === m
-                  ? m === 'classic'
-                    ? 'bg-amber-500 text-slate-950'
-                    : 'bg-fuchsia-500 text-slate-950'
+                  ? m === 'adventure'
+                    ? 'bg-emerald-500 text-slate-950'
+                    : m === 'classic'
+                      ? 'bg-amber-500 text-slate-950'
+                      : 'bg-fuchsia-500 text-slate-950'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              {m === 'classic' ? 'Classic (200)' : 'Endless'}
+              {m === 'adventure' ? 'Adventure Map' : m === 'classic' ? 'Classic' : 'Endless'}
             </button>
           ))}
         </div>

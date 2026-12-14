@@ -1,27 +1,37 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Trophy, Skull, RotateCcw, Home, Sparkles } from 'lucide-react';
 import {
+  AdventureMapNode,
   BattleAction,
   BattleEvent,
   MetaSave,
   RunMode,
   RunState,
   SaveBundle,
+  TransformationType,
 } from './types/pokemon';
 import { getMove } from './data/moves';
 import { BIOMES } from './data/biomes';
-import { evolvePokemon } from './engine/pokemonFactory';
+import { evolvePokemon, fullHealPokemon } from './engine/pokemonFactory';
 import { resolveBattleTurn, TurnResolutionResult } from './engine/battleEngine';
 import {
   advanceToNextWave,
   buyShopItem,
   claimLootReward,
   createNewRun,
+  generateEncounter,
   rerollShopLoot,
   rollPostWaveLoot,
   StarterDraftSelection,
   transferHeldItem,
 } from './engine/runEngine';
+import { generateAdventureMap } from './engine/mapGenerator';
+import { resolveEventChoice, selectRandomEvent } from './engine/eventEngine';
+import { fusePartyPokemon, unfusePartyPokemon } from './engine/fusionEngine';
+import { prepareRivalEncounter } from './engine/rivalEngine';
+import { activateTransformation } from './engine/transformationEngine';
+import { SeededRng } from './engine/prng';
+import { getLevelCapForWave } from './engine/stats';
 import {
   loadActiveRun,
   loadMetaSave,
@@ -37,6 +47,11 @@ import { TitleScreen } from './components/TitleScreen';
 import { StarterDraft } from './components/StarterDraft';
 import { BattleScreen } from './components/BattleScreen';
 import { ShopScreen } from './components/ShopScreen';
+import { AdventureMapScreen } from './components/AdventureMapScreen';
+import { EventScreen } from './components/EventScreen';
+import { FusionLabModal } from './components/FusionLabModal';
+import { AnimationGalleryModal } from './components/AnimationGalleryModal';
+import { MultiplayerLobbyModal } from './components/MultiplayerLobbyModal';
 import { EvolutionModal, MoveLearnModal } from './components/ProgressionModals';
 import { EggGachaModal } from './components/EggGachaModal';
 import { PokedexModal } from './components/PokedexModal';
@@ -56,6 +71,11 @@ export const App: React.FC = () => {
   const [showPokedex, setShowPokedex] = useState(false);
   const [showBackup, setShowBackup] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
+  const [showFusionLab, setShowFusionLab] = useState(false);
+  const [showAnimations, setShowAnimations] = useState(false);
+  const [showMultiplayer, setShowMultiplayer] = useState(false);
+  const [draftInitialMode, setDraftInitialMode] = useState<RunMode>('adventure');
+  const [pendingMpSeed, setPendingMpSeed] = useState<{ seed: number; roomCode: string } | null>(null);
 
   // Battle playback & post-turn resolution state
   const [pendingEvents, setPendingEvents] = useState<BattleEvent[]>([]);
@@ -94,7 +114,11 @@ export const App: React.FC = () => {
   };
 
   const handleStartNewRun = (selections: StarterDraftSelection[], mode: RunMode) => {
-    const newRun = createNewRun(selections, mode);
+    const newRun = createNewRun(selections, mode, pendingMpSeed?.seed);
+    if (pendingMpSeed) {
+      newRun.multiplayerRoomId = pendingMpSeed.roomCode;
+      setPendingMpSeed(null);
+    }
     const firstEnemy = newRun.encounter.enemies[0];
     setMeta((prev) => {
       let next = { ...prev, totalRuns: prev.totalRuns + 1 };
@@ -107,6 +131,151 @@ export const App: React.FC = () => {
     setHatchedNotices([]);
     pendingOutcomeRef.current = null;
     setScreen('run');
+  };
+
+  // === ADVENTURE MAP NODE SELECTION ===
+  const handleSelectMapNode = (node: AdventureMapNode) => {
+    if (!activeRun || !activeRun.adventureMap) return;
+    const cloned = structuredClone(activeRun);
+    const map = cloned.adventureMap!;
+    map.currentNodeId = node.id;
+    if (!map.completedNodeIds.includes(node.id)) {
+      map.completedNodeIds.push(node.id);
+    }
+    const targetNode = map.nodes.find((n) => n.id === node.id);
+    if (targetNode) targetNode.visited = true;
+
+    const biome = BIOMES[cloned.biomeId];
+    const rng = new SeededRng(cloned.rngState);
+
+    switch (node.type) {
+      case 'pokecenter': {
+        cloned.party.forEach(fullHealPokemon);
+        audio.playHeal();
+        setBiomeBanner('Poké Centre: Party Fully Restored!');
+        setTimeout(() => setBiomeBanner(null), 2400);
+        cloned.phase = 'map';
+        break;
+      }
+      case 'shop': {
+        rollPostWaveLoot(cloned);
+        cloned.phase = 'shop';
+        break;
+      }
+      case 'treasure': {
+        cloned.gold += 350 + cloned.wave * 20;
+        if (rng.chance(0.45)) cloned.dnaSplicers = (cloned.dnaSplicers ?? 0) + 1;
+        cloned.rngState = rng.state;
+        rollPostWaveLoot(cloned);
+        cloned.phase = 'shop';
+        setBiomeBanner('Treasure Room! +Gold & Free Relic!');
+        setTimeout(() => setBiomeBanner(null), 2400);
+        break;
+      }
+      case 'mystery':
+      case 'secret': {
+        const ev = selectRandomEvent(cloned, node.type === 'secret');
+        cloned.activeEvent = { eventId: ev.id };
+        cloned.phase = 'event';
+        break;
+      }
+      case 'rival': {
+        const { encounter, dialogue } = prepareRivalEncounter(cloned);
+        cloned.encounter = encounter;
+        cloned.phase = 'battle';
+        setBiomeBanner(`${cloned.rival?.name}: "${dialogue}"`);
+        setTimeout(() => setBiomeBanner(null), 3500);
+        break;
+      }
+      case 'trainer':
+      case 'elite': {
+        const waveForGen = cloned.wave;
+        const enc = generateEncounter(Math.floor((waveForGen - 1) / 10) * 10 + 10, biome, rng, false);
+        // Ensure trainer encounter
+        cloned.encounter = enc.type === 'trainer' ? enc : prepareRivalEncounter(cloned).encounter;
+        if (node.type === 'elite') {
+          cloned.encounter.trainerTitle = 'Elite Ace';
+        }
+        cloned.rngState = rng.state;
+        cloned.phase = 'battle';
+        break;
+      }
+      case 'boss': {
+        // Guaranteed Boss wave
+        const bossWave = Math.floor((cloned.wave - 1) / 10) * 10 + 20;
+        const enc = generateEncounter(bossWave, biome, rng, true);
+        cloned.encounter = enc;
+        cloned.rngState = rng.state;
+        cloned.phase = 'battle';
+        break;
+      }
+      case 'biome_fork': {
+        const nextBiomeId = node.nextBiomeId ?? cloned.biomeId;
+        const nextAct = map.act + 1;
+        cloned.biomeId = nextBiomeId;
+        cloned.wave += 1;
+        cloned.levelCap = getLevelCapForWave(cloned.wave);
+        cloned.party.forEach(fullHealPokemon);
+        cloned.xItemStages = {};
+        cloned.adventureMap = generateAdventureMap(nextAct, nextBiomeId, cloned.seed);
+        cloned.phase = 'map';
+        audio.playHeal();
+        setBiomeBanner(`Act ${nextAct}: Entering ${BIOMES[nextBiomeId].name}! Party Fully Healed!`);
+        setTimeout(() => setBiomeBanner(null), 2800);
+        break;
+      }
+      case 'wild':
+      default: {
+        cloned.encounter = generateEncounter(cloned.wave, biome, rng, cloned.lureWavesRemaining > 0);
+        cloned.rngState = rng.state;
+        cloned.phase = 'battle';
+        break;
+      }
+    }
+
+    setActiveRun(cloned);
+  };
+
+  // === BATTLE TRANSFORMATION TRIGGER ===
+  const handleBattleTransform = (tType: TransformationType) => {
+    if (!activeRun || pendingEvents.length > 0) return;
+    const cloned = structuredClone(activeRun);
+    const player = cloned.party[cloned.activePartyIndex];
+    if (!player) return;
+    const res = activateTransformation(cloned, player, tType, 'player');
+    if (res.ok) {
+      setActiveRun(cloned);
+      setPendingEvents(res.events);
+    }
+  };
+
+  // === EVENT CHOICE HANDLER ===
+  const handleEventChoice = (choiceId: string) => {
+    if (!activeRun || !activeRun.activeEvent) return { message: '' };
+    const cloned = structuredClone(activeRun);
+    const res = resolveEventChoice(cloned, cloned.activeEvent!.eventId, choiceId);
+    if (res.vouchersEarned) {
+      setMeta((prev) => ({ ...prev, vouchers: prev.vouchers + res.vouchersEarned! }));
+    }
+    setActiveRun(cloned);
+    return { message: res.message, triggeredBattle: res.triggeredBattle };
+  };
+
+  // === FUSION LAB HANDLERS ===
+  const handleFusePokemon = (pIdx: number, sIdx: number) => {
+    if (!activeRun) return { ok: false, message: 'No active run.' };
+    const cloned = structuredClone(activeRun);
+    const res = fusePartyPokemon(cloned, pIdx, sIdx, true);
+    if (res.ok) setActiveRun(cloned);
+    return res;
+  };
+
+  const handleUnfusePokemon = (idx: number) => {
+    if (!activeRun) return { ok: false, message: 'No active run.' };
+    const cloned = structuredClone(activeRun);
+    const res = unfusePartyPokemon(cloned, idx);
+    if (res.ok) setActiveRun(cloned);
+    return res;
   };
 
   const handleBattleAction = (action: BattleAction) => {
@@ -346,11 +515,16 @@ export const App: React.FC = () => {
           meta={meta}
           activeRun={activeRun && activeRun.phase !== 'gameover' && activeRun.phase !== 'victory' ? activeRun : null}
           onContinueRun={() => setScreen('run')}
-          onNewRun={() => setScreen('draft')}
+          onNewRun={() => {
+            setDraftInitialMode('adventure');
+            setScreen('draft');
+          }}
           onOpenGacha={() => setShowGacha(true)}
           onOpenPokedex={() => setShowPokedex(true)}
           onOpenBackup={() => setShowBackup(true)}
           onOpenGuide={() => setShowGuide(true)}
+          onOpenMultiplayer={() => setShowMultiplayer(true)}
+          onOpenAnimations={() => setShowAnimations(true)}
           onToggleMute={() => updateSettings({ muted: !meta.settings.muted })}
           onToggleHaptics={() => updateSettings({ haptics: !meta.settings.haptics })}
           onToggleLowHpBeep={() => updateSettings({ lowHpBeep: !meta.settings.lowHpBeep })}
@@ -360,6 +534,7 @@ export const App: React.FC = () => {
       {screen === 'draft' && (
         <StarterDraft
           meta={meta}
+          initialMode={draftInitialMode}
           onUpdateMeta={setMeta}
           onStartRun={handleStartNewRun}
           onBack={() => setScreen('title')}
@@ -368,6 +543,28 @@ export const App: React.FC = () => {
 
       {screen === 'run' && activeRun && (
         <>
+          {activeRun.phase === 'map' && activeRun.adventureMap && (
+            <AdventureMapScreen
+              run={activeRun}
+              onSelectNode={handleSelectMapNode}
+              onOpenFusionLab={() => setShowFusionLab(true)}
+              onReturnToTitle={() => setScreen('title')}
+            />
+          )}
+
+          {activeRun.phase === 'event' && activeRun.activeEvent && (
+            <EventScreen
+              run={activeRun}
+              onChoose={handleEventChoice}
+              onContinue={() => {
+                const cloned = structuredClone(activeRun);
+                cloned.activeEvent = null;
+                cloned.phase = cloned.adventureMap ? 'map' : 'shop';
+                setActiveRun(cloned);
+              }}
+            />
+          )}
+
           {activeRun.phase === 'battle' && (
             <BattleScreen
               run={activeRun}
@@ -375,6 +572,7 @@ export const App: React.FC = () => {
               pendingEvents={pendingEvents}
               requiresForcedSwitch={requiresForcedSwitch}
               onAction={handleBattleAction}
+              onTransform={handleBattleTransform}
               onEventsFinished={handleEventsFinished}
               onToggleMute={() => updateSettings({ muted: !meta.settings.muted })}
               onToggleSpeed={() =>
@@ -501,6 +699,26 @@ export const App: React.FC = () => {
         />
       )}
       {showGuide && <GuideModal onClose={() => setShowGuide(false)} />}
+      {showAnimations && <AnimationGalleryModal onClose={() => setShowAnimations(false)} />}
+      {showMultiplayer && (
+        <MultiplayerLobbyModal
+          onStartMultiplayerRun={(mpMode, sharedSeed, roomCode) => {
+            setShowMultiplayer(false);
+            setPendingMpSeed({ seed: sharedSeed, roomCode });
+            setDraftInitialMode(mpMode);
+            setScreen('draft');
+          }}
+          onClose={() => setShowMultiplayer(false)}
+        />
+      )}
+      {showFusionLab && activeRun && (
+        <FusionLabModal
+          run={activeRun}
+          onFuse={handleFusePokemon}
+          onUnfuse={handleUnfusePokemon}
+          onClose={() => setShowFusionLab(false)}
+        />
+      )}
     </div>
   );
 };

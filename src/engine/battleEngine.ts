@@ -14,6 +14,7 @@ import { getTypeEffectiveness } from '../data/typesChart';
 import { getItem, ITEMS } from '../data/items';
 import { getCustomForm } from '../data/customForms';
 import { DARK_BIOMES } from '../data/biomes';
+import { tickBattleTransformation } from './transformationEngine';
 import { SeededRng } from './prng';
 import {
   applyStatStageDelta,
@@ -240,6 +241,16 @@ export function calculateDamage(
   let A = (isPhysical ? attacker.stats.atk : attacker.stats.spa) * getStatStageMultiplier(effAtkStage);
   let D = (isPhysical ? defender.stats.def : defender.stats.spd) * getStatStageMultiplier(effDefStage);
 
+  // Active Battle Transformation stat multipliers (Mega, Dynamax, G-Max, Tera, Z-Move, Primal, Ultra Burst, Battle Forms)
+  if (attacker.activeTransform) {
+    const m = isPhysical ? attacker.activeTransform.statMults.atk : attacker.activeTransform.statMults.spa;
+    if (m) A *= m;
+  }
+  if (defender.activeTransform) {
+    const m = isPhysical ? defender.activeTransform.statMults.def : defender.activeTransform.statMults.spd;
+    if (m) D *= m;
+  }
+
   if (isPhysical) {
     if (hasAbility(attacker, 'huge_power')) A *= 2;
     if (hasAbility(attacker, 'guts') && attacker.status !== null) {
@@ -265,9 +276,10 @@ export function calculateDamage(
 
   let mod = 1.0;
 
-  // STAB (using effective types including Custom Forms & Type-Shifter Cores)
+  // STAB (using effective types including Custom Forms, Type-Shifter Cores & Terastallisation)
   if (atkTypes.includes(move.type)) {
-    mod *= hasAbility(attacker, 'adaptability') ? 2.0 : 1.5;
+    const isTeraBoost = attacker.activeTransform?.type === 'tera' && attacker.activeTransform.teraType === move.type;
+    mod *= hasAbility(attacker, 'adaptability') || isTeraBoost ? 2.0 : 1.5;
   }
 
   // Effectiveness
@@ -566,8 +578,8 @@ function executeSingleAttack(
     return;
   }
 
-  // Accuracy Check
-  if (move.accuracy > 0) {
+  // Accuracy Check (Z-Power Surge bypasses accuracy checks!)
+  if (move.accuracy > 0 && attacker.activeTransform?.type !== 'z_move') {
     let acc = move.accuracy;
     if (hasAbility(attacker, 'compound_eyes')) acc *= 1.3;
     const stageNet = attacker.statStages.acc - defender.statStages.eva;
@@ -1145,6 +1157,7 @@ function applyEndOfTurnEffects(
     }
 
     checkHeldBerries(mon, side, events);
+    tickBattleTransformation(mon, events);
   }
 }
 

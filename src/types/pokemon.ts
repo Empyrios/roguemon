@@ -208,6 +208,11 @@ export interface PokemonInstance {
   heldItems: HeldItemStack[];
   statStages: StatStages;
   volatiles: VolatileState;
+  // Fusion & Transformation state (optional for 100% save backwards compatibility)
+  fusion?: FusionData;
+  teraType?: PokemonType;
+  activeTransform?: ActiveTransformation;
+  hasUsedZMove?: boolean;
   // Boss properties
   isBoss?: boolean;
   bossShields?: number; // current remaining shield segments
@@ -312,7 +317,93 @@ export interface LootOption {
   quantity: number;
 }
 
-export type RunMode = 'classic' | 'endless';
+export type RunMode = 'classic' | 'endless' | 'adventure' | 'coop' | 'versus';
+
+export type TransformationType =
+  | 'mega'
+  | 'gigantamax'
+  | 'dynamax'
+  | 'tera'
+  | 'z_move'
+  | 'primal'
+  | 'ultra_burst'
+  | 'species_form';
+
+export interface ActiveTransformation {
+  type: TransformationType;
+  formName: string;
+  teraType?: PokemonType;
+  turnsRemaining?: number; // 3 for Dynamax/G-Max, undefined for battle-long Mega/Primal/Ultra/Tera
+  statMults: Partial<Record<StatKey, number>>;
+  overrideTypes?: PokemonType[];
+  auraColor: string;
+  spriteFilter?: string;
+}
+
+export interface FusionData {
+  secondarySpeciesId: number;
+  secondaryName: string;
+  secondaryShiny: boolean;
+  secondaryShinyTier?: ShinyTier;
+  secondaryCustomFormId?: CustomFormId;
+  secondaryAbilityId: string;
+  secondaryTypes: PokemonType[];
+  fusedName: string;
+  originalPrimaryMoves: string[];
+  originalSecondaryMoves: string[];
+}
+
+export type MapNodeType =
+  | 'wild'
+  | 'trainer'
+  | 'elite'
+  | 'boss'
+  | 'pokecenter'
+  | 'shop'
+  | 'treasure'
+  | 'mystery'
+  | 'secret'
+  | 'rival'
+  | 'biome_fork';
+
+export interface AdventureMapNode {
+  id: string;
+  row: number; // 0..9 within current act/biome
+  col: number; // 0..3 lane
+  type: MapNodeType;
+  biomeId: BiomeId;
+  nextBiomeId?: BiomeId; // for biome_fork / boss transition
+  connections: string[]; // node IDs in row + 1
+  visited: boolean;
+  label: string;
+}
+
+export interface AdventureMapState {
+  act: number; // 1, 2, 3...
+  biomeId: BiomeId;
+  nodes: AdventureMapNode[];
+  currentNodeId: string | null;
+  completedNodeIds: string[];
+}
+
+export interface PersistentRivalState {
+  rivalId: string;
+  name: string;
+  title: string;
+  archetype: 'aggressive' | 'tactical' | 'defensive' | 'speedster' | 'mystic';
+  encountersCompleted: number;
+  winsAgainstPlayer: number;
+  lossesToPlayer: number;
+  observedPlayerTypes: PokemonType[];
+  team: PokemonInstance[];
+  dialogueIndex: number;
+}
+
+export interface ActiveEventState {
+  eventId: string;
+  resolvedMessage?: string;
+  resolvedRewards?: string[];
+}
 
 export type EncounterType = 'wild' | 'boss' | 'trainer';
 
@@ -328,11 +419,14 @@ export interface ActiveEncounter {
 }
 
 export type RunPhase =
+  | 'map'
+  | 'event'
   | 'battle'
   | 'shop'
   | 'move_learn'
   | 'evolve'
   | 'biome_transition'
+  | 'pvp_checkpoint'
   | 'victory'
   | 'gameover';
 
@@ -372,6 +466,18 @@ export interface RunState {
   pokemonCaught: number;
   startedAt: number;
   updatedAt: number;
+  // Major Expansion optional state (preserves 100% backwards compatibility with v1 saves)
+  adventureMap?: AdventureMapState;
+  activeEvent?: ActiveEventState | null;
+  seenEventIds?: string[];
+  rival?: PersistentRivalState;
+  unlockedTransforms?: TransformationType[];
+  transformUsedThisBattle?: boolean;
+  dnaSplicers?: number;
+  pvpWins?: number;
+  pvpLosses?: number;
+  pvpStreak?: number;
+  multiplayerRoomId?: string;
 }
 
 export type EggTier = 'common' | 'rare' | 'epic' | 'legendary' | 'manaphy';
@@ -415,6 +521,8 @@ export interface MetaSave {
     lowHpBeep: boolean;
     haptics: boolean;
     battleSpeed: 1 | 2 | 4;
+    reducedMotion?: boolean;
+    skipAnimations?: boolean;
   };
 }
 
@@ -477,6 +585,14 @@ export type BattleEvent =
   | { type: 'LEVEL_UP'; pokemonUid: string; name: string; newLevel: number; maxHp: number; hp: number }
   | { type: 'EVOLVE'; pokemonUid: string; fromName: string; toName: string; toSpeciesId: number }
   | { type: 'ITEM_TRIGGER'; side: 'player' | 'enemy'; pokemonUid: string; itemName: string; text: string }
+  | {
+      type: 'TRANSFORM';
+      side: 'player' | 'enemy';
+      pokemonUid: string;
+      transformType: TransformationType;
+      formName: string;
+      auraColor: string;
+    }
   | { type: 'VICTORY'; goldEarned: number }
   | { type: 'DEFEAT' }
   | { type: 'FLED' };

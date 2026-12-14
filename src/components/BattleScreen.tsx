@@ -23,6 +23,7 @@ import {
   MoveDef,
   PokemonInstance,
   RunState,
+  TransformationType,
 } from '../types/pokemon';
 import { BIOMES } from '../data/biomes';
 import { getSpecies } from '../data/species';
@@ -30,11 +31,14 @@ import { getMove } from '../data/moves';
 import { getItem, ITEMS } from '../data/items';
 import { getCustomForm } from '../data/customForms';
 import { getCustomShinyStyle } from '../data/sprites';
+import { TRANSFORM_LABELS } from '../data/transformations';
+import { getAvailableTransformations } from '../engine/transformationEngine';
 import { getEffectivenessLabel, getTypeEffectiveness, TYPE_COLORS } from '../data/typesChart';
 import { expForLevel, getEffectiveTypes } from '../engine/stats';
 import { SpriteImage } from './SpriteImage';
 import { TypeBadge } from './TypeBadge';
 import { BattleBackdrop, BattlePad } from './BattleBackdrop';
+import { ActiveMoveAnim, MoveAnimationLayer } from './MoveAnimationLayer';
 import { MoveInspectModal, PokemonInspectModal } from './InspectModal';
 import { audio } from '../services/audio';
 import { haptics } from '../services/haptics';
@@ -55,6 +59,7 @@ interface BattleScreenProps {
   pendingEvents: BattleEvent[];
   requiresForcedSwitch: boolean;
   onAction: (action: BattleAction) => void;
+  onTransform?: (type: TransformationType) => void;
   onEventsFinished: () => void;
   onToggleMute: () => void;
   onToggleSpeed: () => void;
@@ -68,6 +73,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
   pendingEvents,
   requiresForcedSwitch,
   onAction,
+  onTransform,
   onEventsFinished,
   onToggleMute,
   onToggleSpeed,
@@ -90,6 +96,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
   const [screenShake, setScreenShake] = useState(false);
   const [floatingTexts, setFloatingTexts] = useState<FloatingHitText[]>([]);
   const [ballAnim, setBallAnim] = useState<{ active: boolean; ballId: string; shakes: number; caught: boolean } | null>(null);
+  const [activeMoveAnim, setActiveMoveAnim] = useState<ActiveMoveAnim | null>(null);
   const floatIdRef = useRef(1);
 
   const biome = BIOMES[run.biomeId];
@@ -161,15 +168,25 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
 
           case 'MOVE_USED':
             setLogText(`${ev.side === 'player' ? playerSp.name : enemySp.name} used ${ev.moveName}!`);
+            if (!meta.settings.skipAnimations) {
+              setActiveMoveAnim({ key: ++floatIdRef.current, moveId: ev.moveId, side: ev.side });
+            }
             if (ev.side === 'player') {
               setPlayerLunge(true);
-              await wait(200);
+              await wait(240);
               setPlayerLunge(false);
             } else {
               setEnemyLunge(true);
-              await wait(200);
+              await wait(240);
               setEnemyLunge(false);
             }
+            setActiveMoveAnim(null);
+            break;
+
+          case 'TRANSFORM':
+            audio.playEvolve();
+            pushFloat(ev.side, ev.formName.toUpperCase(), 'text-fuchsia-300');
+            await wait(520);
             break;
 
           case 'DAMAGE': {
@@ -458,6 +475,13 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
         >
           {/* Authentic GBA/DS Layered Biome Background */}
           <BattleBackdrop biomeId={run.biomeId} />
+
+          {/* Explicit 100%-Coverage Move Animation Layer */}
+          <MoveAnimationLayer
+            active={activeMoveAnim}
+            reducedMotion={Boolean(meta.settings.reducedMotion)}
+            speedMultiplier={meta.settings.battleSpeed}
+          />
           {/* Trainer Party Pips (if trainer battle) */}
           {run.encounter.type === 'trainer' && (
             <div className="absolute top-2 right-2.5 z-10 flex items-center gap-1 bg-slate-950/75 border border-slate-700 px-2 py-1 rounded text-[10px] font-pixel text-amber-300">
@@ -819,9 +843,32 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
 
           {/* Active Tab Content */}
           <div className="p-2 flex-1 overflow-y-auto">
-            {/* FIGHT TAB: 2x2 Move Grid with Real-Time Type Effectiveness Badges & (i) Inspect */}
+            {/* FIGHT TAB: Optional Transformation Bar + 2x2 Move Grid */}
             {tab === 'fight' && (
-              <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-2">
+                {onTransform && getAvailableTransformations(run, player).length > 0 && !requiresForcedSwitch && (
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                    {getAvailableTransformations(run, player).map((tType) => {
+                      const tMeta = TRANSFORM_LABELS[tType];
+                      return (
+                        <button
+                          key={tType}
+                          disabled={isAnimating}
+                          onClick={() => {
+                            audio.unlock();
+                            audio.playEvolve();
+                            onTransform(tType);
+                          }}
+                          className={`px-2.5 py-1.5 rounded border-2 font-pixel text-[10px] flex items-center gap-1 shrink-0 hover:brightness-110 disabled:opacity-40 ${tMeta.color}`}
+                        >
+                          <span>{tMeta.icon}</span>
+                          <span>{tMeta.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                <div className="grid grid-cols-2 gap-2">
                 {player.moves.map((slot, idx) => {
                   const def = getMove(slot.moveId);
                   const tc = TYPE_COLORS[def.type];
@@ -884,6 +931,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                     </div>
                   );
                 })}
+                </div>
               </div>
             )}
 
