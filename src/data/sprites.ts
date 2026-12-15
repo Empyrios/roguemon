@@ -133,11 +133,11 @@ export function getBattleSpriteChain(
         : `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/back/${speciesId}.png`;
 
   // If the Pokémon has an active form-changing transformation (Mega, G-Max, Primal, Ultra Burst, Battle Form),
-  // prioritize the transformation-specific Showdown sprites (with shiny + back support) before falling back to base art.
+  // prioritize animated transformation-specific Showdown sprites (with shiny + back support) before static fallbacks.
   const formSlug = getTransformFormSlug(speciesId, activeTransform);
   if (formSlug) {
-    const formGen5 = `https://play.pokemonshowdown.com/sprites/${sdGen5Folder}/${formSlug}.png`;
     const formAni = `https://play.pokemonshowdown.com/sprites/${sdAniFolder}/${formSlug}.gif`;
+    const formGen5 = `https://play.pokemonshowdown.com/sprites/${sdGen5Folder}/${formSlug}.png`;
     const formGen5Front = `https://play.pokemonshowdown.com/sprites/${shiny ? 'gen5-shiny' : 'gen5'}/${formSlug}.png`;
     const formDex = `https://play.pokemonshowdown.com/sprites/${shiny ? 'dex-shiny' : 'dex'}/${formSlug}.png`;
     return {
@@ -172,10 +172,24 @@ export function getBattleSpriteChain(
     };
   }
 
-  // Gen 6-9 (650..1025): Use Smogon/Showdown 2D Gen 5 pixel-art sprites FIRST (no 3D models!)
+  // Gen 6-9 (650..1025): Prioritize animated Showdown GIFs (front/back/shiny) so later gens are animated & properly sized!
+  const sdAniUrl = `https://play.pokemonshowdown.com/sprites/${sdAniFolder}/${cleanSlug}.gif`;
+  const sdAniFrontFallback = `https://play.pokemonshowdown.com/sprites/${shiny ? 'ani-shiny' : 'ani'}/${cleanSlug}.gif`;
+  const pokeApiShowdownAni =
+    side === 'front'
+      ? shiny
+        ? `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/showdown/shiny/${speciesId}.gif`
+        : `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/showdown/${speciesId}.gif`
+      : shiny
+        ? `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/showdown/back/shiny/${speciesId}.gif`
+        : `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/showdown/back/${speciesId}.gif`;
+
   return {
-    primary: sdGen5Url,
+    primary: sdAniUrl,
     fallbacks: [
+      pokeApiShowdownAni,
+      sdAniFrontFallback,
+      sdGen5Url,
       sdGen5FrontFallback,
       pokeApiBase,
       `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${shiny ? 'shiny/' : ''}${speciesId}.png`,

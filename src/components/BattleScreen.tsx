@@ -746,7 +746,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                   shinyTier={player.shinyTier}
                   customFormId={player.customFormId}
                   activeTransform={player.activeTransform}
-                  className="w-28 h-28 sm:w-40 sm:h-40 drop-shadow-[0_6px_8px_rgba(0,0,0,0.65)]"
+                  className="w-32 h-32 sm:w-44 sm:h-44 drop-shadow-[0_6px_8px_rgba(0,0,0,0.65)]"
                 />
               </motion.div>
               {/* Visible Enchantment Rune Strip under Player Sprite */}
@@ -838,7 +838,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                       shinyTier={enemy.shinyTier}
                       customFormId={enemy.customFormId}
                       activeTransform={enemy.activeTransform}
-                      className="w-24 h-24 sm:w-36 sm:h-36 drop-shadow-[0_6px_8px_rgba(0,0,0,0.65)]"
+                      className="w-28 h-28 sm:w-40 sm:h-40 drop-shadow-[0_6px_8px_rgba(0,0,0,0.65)]"
                     />
                   </motion.div>
                 </div>

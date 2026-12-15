@@ -34,10 +34,14 @@ import { fusePartyPokemon, unfusePartyPokemon } from './engine/fusionEngine';
 import { prepareRivalEncounter } from './engine/rivalEngine';
 import { activateTransformation, clearBattleTransformations } from './engine/transformationEngine';
 import {
+  CoopBattleState,
+  CoopTurnAction,
+  createCoopEncounter,
   createMultiplayerRoom,
   joinMultiplayerRoom,
   MultiplayerMode,
   MultiplayerRoomState,
+  resolveCoopBattleTurn,
   resolveVersusCheckpointBattle,
   saveMultiplayerRoom,
 } from './engine/multiplayerEngine';
@@ -71,6 +75,7 @@ import { FusionLabModal } from './components/FusionLabModal';
 import { AnimationGalleryModal } from './components/AnimationGalleryModal';
 import { MultiplayerLobbyModal } from './components/MultiplayerLobbyModal';
 import { MultiplayerHud } from './components/MultiplayerHud';
+import { CoopBattleScreen } from './components/CoopBattleScreen';
 import { EvolutionModal, MoveLearnModal } from './components/ProgressionModals';
 import { EggGachaModal } from './components/EggGachaModal';
 import { PokedexModal } from './components/PokedexModal';
@@ -107,10 +112,20 @@ export const App: React.FC = () => {
   const [mpPvpResult, setMpPvpResult] = useState<PvpResultPayload | null>(null);
   const [mpPartnerVoteNodeId, setMpPartnerVoteNodeId] = useState<string | null>(null);
   const [mpToast, setMpToast] = useState<string | null>(null);
+  const [coopBattle, setCoopBattle] = useState<CoopBattleState | null>(null);
+  const [coopMySubmitted, setCoopMySubmitted] = useState(false);
+  const [coopPartnerSubmitted, setCoopPartnerSubmitted] = useState(false);
+  const coopBattleRef = useRef<CoopBattleState | null>(null);
+  const coopHostActionRef = useRef<CoopTurnAction | null>(null);
+  const coopGuestActionRef = useRef<CoopTurnAction | null>(null);
   const mpTransportRef = useRef<RoguemonTransport | null>(null);
   const mpRoomRef = useRef<MultiplayerRoomState | null>(null);
   const mpRoleRef = useRef<'host' | 'guest'>('host');
   const activeRunRef = useRef<RunState | null>(activeRun);
+
+  useEffect(() => {
+    coopBattleRef.current = coopBattle;
+  }, [coopBattle]);
 
   useEffect(() => {
     mpRoomRef.current = mpRoom;
@@ -359,6 +374,58 @@ export const App: React.FC = () => {
         });
         break;
       }
+      case 'COOP_BATTLE_START': {
+        coopHostActionRef.current = null;
+        coopGuestActionRef.current = null;
+        setCoopMySubmitted(false);
+        setCoopPartnerSubmitted(false);
+        setCoopBattle(pkt.battle);
+        setActiveRun((cur) => {
+          if (!cur) return cur;
+          const cloned = structuredClone(cur);
+          cloned.phase = 'battle';
+          return cloned;
+        });
+        audio.playConfirm();
+        flashMpToast(`⚔️ ${pkt.battle.label}!`);
+        break;
+      }
+      case 'COOP_ACTION_SUBMIT': {
+        const curBattle = coopBattleRef.current;
+        if (!curBattle || pkt.turn !== curBattle.turn) break;
+        if (myRole === 'host' && pkt.role === 'guest') {
+          coopGuestActionRef.current = pkt.action;
+          setCoopPartnerSubmitted(true);
+          if (coopHostActionRef.current) {
+            const resolved = resolveCoopBattleTurn(
+              curBattle,
+              coopHostActionRef.current,
+              coopGuestActionRef.current
+            );
+            coopHostActionRef.current = null;
+            coopGuestActionRef.current = null;
+            setCoopMySubmitted(false);
+            setCoopPartnerSubmitted(false);
+            setCoopBattle(resolved);
+            tr.send({ kind: 'COOP_TURN_RESULT', battle: resolved });
+            if (resolved.outcome === 'victory') audio.playVictory();
+            else audio.playHit();
+          }
+        } else if (myRole === 'guest' && pkt.role === 'host') {
+          setCoopPartnerSubmitted(true);
+        }
+        break;
+      }
+      case 'COOP_TURN_RESULT': {
+        coopHostActionRef.current = null;
+        coopGuestActionRef.current = null;
+        setCoopMySubmitted(false);
+        setCoopPartnerSubmitted(false);
+        setCoopBattle(pkt.battle);
+        if (pkt.battle.outcome === 'victory') audio.playVictory();
+        else audio.playHit();
+        break;
+      }
       case 'CHAT_PING': {
         audio.playBlip();
         flashMpToast(`💬 ${pkt.fromName}: ${pkt.text}`);
@@ -478,7 +545,112 @@ export const App: React.FC = () => {
     setMpPendingTrade(null);
     setMpPvpResult(null);
     setMpPartnerVoteNodeId(null);
+    setCoopBattle(null);
+    coopHostActionRef.current = null;
+    coopGuestActionRef.current = null;
+    setCoopMySubmitted(false);
+    setCoopPartnerSubmitted(false);
     saveMultiplayerRoom(null);
+  };
+
+  const tryStartSyncedCoopBattle = (
+    cloned: RunState,
+    encType: 'wild' | 'boss' | 'trainer'
+  ): boolean => {
+    const tr = mpTransportRef.current;
+    const room = mpRoomRef.current;
+    if (!tr || !room || room.mode !== 'coop' || !room.players.guest) return false;
+    const hostParty = tr.role === 'host' ? cloned.party : room.players.host.party;
+    const guestParty = tr.role === 'guest' ? cloned.party : room.players.guest.party;
+    if (hostParty.length === 0 || guestParty.length === 0) return false;
+
+    const battle = createCoopEncounter({
+      wave: cloned.wave,
+      biome: BIOMES[cloned.biomeId],
+      encounterType: encType,
+      seed: room.sharedSeed ^ cloned.rngState,
+      hostName: room.players.host.name,
+      guestName: room.players.guest.name,
+      hostParty,
+      guestParty,
+      hostActiveIndex: tr.role === 'host' ? cloned.activePartyIndex : room.players.host.activeIndex,
+      guestActiveIndex: tr.role === 'guest' ? cloned.activePartyIndex : room.players.guest.activeIndex,
+    });
+    coopHostActionRef.current = null;
+    coopGuestActionRef.current = null;
+    setCoopMySubmitted(false);
+    setCoopPartnerSubmitted(false);
+    setCoopBattle(battle);
+    cloned.phase = 'battle';
+    tr.send({ kind: 'COOP_BATTLE_START', battle });
+    return true;
+  };
+
+  const handleSubmitCoopAction = (action: CoopTurnAction) => {
+    const curBattle = coopBattleRef.current;
+    const tr = mpTransportRef.current;
+    if (!curBattle || !tr || curBattle.outcome) return;
+
+    // Deduct Pokéball from local bag immediately if throwing one
+    if (action.type === 'BALL') {
+      setActiveRun((cur) => {
+        if (!cur) return cur;
+        const cloned = structuredClone(cur);
+        cloned.bag[action.ballId] = Math.max(0, (cloned.bag[action.ballId] ?? 0) - 1);
+        return cloned;
+      });
+    }
+
+    const myRole = tr.role;
+    setCoopMySubmitted(true);
+    tr.send({ kind: 'COOP_ACTION_SUBMIT', role: myRole, turn: curBattle.turn, action });
+
+    if (myRole === 'host') {
+      coopHostActionRef.current = action;
+      if (coopGuestActionRef.current) {
+        const resolved = resolveCoopBattleTurn(
+          curBattle,
+          coopHostActionRef.current,
+          coopGuestActionRef.current
+        );
+        coopHostActionRef.current = null;
+        coopGuestActionRef.current = null;
+        setCoopMySubmitted(false);
+        setCoopPartnerSubmitted(false);
+        setCoopBattle(resolved);
+        tr.send({ kind: 'COOP_TURN_RESULT', battle: resolved });
+        if (resolved.outcome === 'victory') audio.playVictory();
+        else audio.playHit();
+      }
+    }
+  };
+
+  const handleFinishCoopBattle = () => {
+    const finished = coopBattleRef.current;
+    const tr = mpTransportRef.current;
+    if (!finished || !activeRun) return;
+    const myRole = tr?.role ?? mpRoleRef.current;
+    const cloned = structuredClone(activeRun);
+    cloned.party = structuredClone(myRole === 'host' ? finished.hostParty : finished.guestParty);
+    cloned.activePartyIndex = myRole === 'host' ? finished.hostActiveIndex : finished.guestActiveIndex;
+    const caught = myRole === 'host' ? finished.caughtByHost ?? [] : finished.caughtByGuest ?? [];
+    for (const mon of caught) {
+      if (cloned.party.length < 6) {
+        cloned.party.push(structuredClone(mon));
+        cloned.pokemonCaught += 1;
+      }
+    }
+    if (finished.goldEarned) {
+      cloned.gold += finished.goldEarned;
+    }
+    cloned.updatedAt = Date.now();
+    setCoopBattle(null);
+    if (finished.outcome === 'defeat') {
+      cloned.phase = 'gameover';
+      setActiveRun(cloned);
+    } else {
+      proceedAfterWaveCleared(cloned);
+    }
   };
 
   const handleSendMpPing = (text: string) => {
@@ -671,23 +843,27 @@ export const App: React.FC = () => {
       case 'elite': {
         ensureValidActivePartyIndex(cloned);
         clearBattleTransformations(cloned);
-        const enc = generateEncounter(cloned.wave, biome, rng, false, 0, 'trainer');
-        cloned.encounter = enc;
-        if (node.type === 'elite') {
-          cloned.encounter.trainerTitle = 'Elite Ace';
+        if (!tryStartSyncedCoopBattle(cloned, 'trainer')) {
+          const enc = generateEncounter(cloned.wave, biome, rng, false, 0, 'trainer');
+          cloned.encounter = enc;
+          if (node.type === 'elite') {
+            cloned.encounter.trainerTitle = 'Elite Ace';
+          }
+          cloned.rngState = rng.state;
+          cloned.phase = 'battle';
         }
-        cloned.rngState = rng.state;
-        cloned.phase = 'battle';
         break;
       }
       case 'boss': {
         ensureValidActivePartyIndex(cloned);
         clearBattleTransformations(cloned);
-        // Guaranteed Biome Boss scaled cleanly to current wave progression
-        const enc = generateEncounter(cloned.wave, biome, rng, true, 0, 'boss');
-        cloned.encounter = enc;
-        cloned.rngState = rng.state;
-        cloned.phase = 'battle';
+        if (!tryStartSyncedCoopBattle(cloned, 'boss')) {
+          // Guaranteed Biome Boss scaled cleanly to current wave progression
+          const enc = generateEncounter(cloned.wave, biome, rng, true, 0, 'boss');
+          cloned.encounter = enc;
+          cloned.rngState = rng.state;
+          cloned.phase = 'battle';
+        }
         break;
       }
       case 'biome_fork': {
@@ -709,9 +885,11 @@ export const App: React.FC = () => {
       default: {
         ensureValidActivePartyIndex(cloned);
         clearBattleTransformations(cloned);
-        cloned.encounter = generateEncounter(cloned.wave, biome, rng, cloned.lureWavesRemaining > 0);
-        cloned.rngState = rng.state;
-        cloned.phase = 'battle';
+        if (!tryStartSyncedCoopBattle(cloned, 'wild')) {
+          cloned.encounter = generateEncounter(cloned.wave, biome, rng, cloned.lureWavesRemaining > 0);
+          cloned.rngState = rng.state;
+          cloned.phase = 'battle';
+        }
         break;
       }
     }
@@ -1058,7 +1236,19 @@ export const App: React.FC = () => {
             />
           )}
 
-          {activeRun.phase === 'battle' && (
+          {activeRun.phase === 'battle' && coopBattle && (
+            <CoopBattleScreen
+              run={activeRun}
+              battle={coopBattle}
+              myRole={mpTransportRef.current?.role ?? mpRole}
+              mySubmitted={coopMySubmitted}
+              partnerSubmitted={coopPartnerSubmitted}
+              onSubmitAction={handleSubmitCoopAction}
+              onFinishBattle={handleFinishCoopBattle}
+            />
+          )}
+
+          {activeRun.phase === 'battle' && !coopBattle && (
             <BattleScreen
               run={activeRun}
               meta={meta}

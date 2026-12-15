@@ -1,11 +1,47 @@
-import { BattleAction, BattleEvent, PokemonInstance } from '../types/pokemon';
+import { BattleAction, BattleEvent, BiomeDef, BiomeId, EncounterType, PokemonInstance } from '../types/pokemon';
 import { SeededRng } from './prng';
 import { calculateDamage, chooseEnemyMoveIndex } from './battleEngine';
 import { getMove } from '../data/moves';
-import { getDisplayName } from './pokemonFactory';
-import { getEffectiveSpeed } from './stats';
+import { getItem } from '../data/items';
+import { getSpecies } from '../data/species';
+import { getDisplayName, recalculatePokemonStats } from './pokemonFactory';
+import { expForLevel, getEffectiveSpeed, getLevelCapForWave } from './stats';
+import { generateEncounter } from './runEngine';
 
 export type MultiplayerMode = 'coop' | 'versus';
+
+export type CoopTurnAction =
+  | { type: 'MOVE'; moveIndex: number; targetEnemyIndex: number }
+  | { type: 'SWITCH'; partyIndex: number }
+  | { type: 'BALL'; ballId: string; targetEnemyIndex: number }
+  | { type: 'PASS' };
+
+export type CoopBattleFormat = '2v2_wild' | '2v1_raid_boss' | '2v2_twin_boss' | '2v2_trainer';
+
+export interface CoopBattleState {
+  battleId: string;
+  wave: number;
+  biomeId: BiomeId;
+  encounterType: EncounterType;
+  format: CoopBattleFormat;
+  label: string;
+  canCatch: boolean;
+  turn: number;
+  seed: number;
+  hostName: string;
+  guestName: string;
+  hostParty: PokemonInstance[];
+  hostActiveIndex: number;
+  guestParty: PokemonInstance[];
+  guestActiveIndex: number;
+  enemies: PokemonInstance[]; // 1 enemy for 2v1 raid boss, 2+ enemies for 2v2 wild/twin-boss/trainer
+  activeEnemyIndices: number[]; // indices into `enemies` currently on the field (length 1 or 2)
+  log: string[];
+  outcome: 'victory' | 'defeat' | null;
+  goldEarned?: number;
+  caughtByHost?: PokemonInstance[];
+  caughtByGuest?: PokemonInstance[];
+}
 
 export interface MultiplayerPlayerState {
   playerId: string;
@@ -150,6 +186,391 @@ export function executePlayerTrade(
     room: next,
     message: `Traded ${getDisplayName(hMon)} ⇄ ${getDisplayName(gMon)}!`,
   };
+}
+
+/**
+ * Generate a true 2P Co-op encounter:
+ * - Wild rounds: ALWAYS 2v2 double battles (2 wild Pokémon on the field)
+ * - Boss rounds: Deterministic mix of 2v1 Raid Boss (stronger: 1.85x HP, +18% stats, +1 shield)
+ *   and 2v2 Twin Bosses (2 bosses side-by-side at 1.25x HP each)
+ * - Trainer rounds: 2v2 double battle against the trainer's team (2 active at once)
+ */
+export function createCoopEncounter(params: {
+  wave: number;
+  biome: BiomeDef;
+  encounterType: EncounterType;
+  seed: number;
+  hostName: string;
+  guestName: string;
+  hostParty: PokemonInstance[];
+  guestParty: PokemonInstance[];
+  hostActiveIndex: number;
+  guestActiveIndex: number;
+}): CoopBattleState {
+  const rng = new SeededRng((params.seed ^ (params.wave * 2654435761)) >>> 0);
+  let enemies: PokemonInstance[] = [];
+  let format: CoopBattleFormat = '2v2_wild';
+  let label = '2v2 Wild Double Battle';
+  let canCatch = true;
+
+  if (params.encounterType === 'boss') {
+    const isSingleRaidBoss = rng.chance(0.5);
+    if (isSingleRaidBoss) {
+      const enc = generateEncounter(params.wave, params.biome, rng, true, 0, 'boss');
+      const boss = enc.enemies[0];
+      // Boost single raid boss to be competitive against 2 players!
+      boss.statMultipliers = {
+        ...(boss.statMultipliers ?? {}),
+        atk: (boss.statMultipliers?.atk ?? 1) * 1.18,
+        def: (boss.statMultipliers?.def ?? 1) * 1.15,
+        spa: (boss.statMultipliers?.spa ?? 1) * 1.18,
+        spd: (boss.statMultipliers?.spd ?? 1) * 1.15,
+      };
+      recalculatePokemonStats(boss);
+      boss.maxHp = Math.round(boss.maxHp * 1.85);
+      boss.hp = boss.maxHp;
+      boss.bossMaxShields = (boss.bossMaxShields ?? 2) + 1;
+      boss.bossShields = boss.bossMaxShields;
+      enemies = [boss];
+      format = '2v1_raid_boss';
+      label = `RAID BOSS (2v1) · ${getDisplayName(boss)}`;
+      canCatch = true;
+    } else {
+      const enc1 = generateEncounter(params.wave, params.biome, rng, true, 0, 'boss');
+      const enc2 = generateEncounter(params.wave, params.biome, rng, true, 0, 'boss');
+      const b1 = enc1.enemies[0];
+      const b2 = enc2.enemies[0];
+      for (const b of [b1, b2]) {
+        b.maxHp = Math.round(b.maxHp * 1.25);
+        b.hp = b.maxHp;
+      }
+      enemies = [b1, b2];
+      format = '2v2_twin_boss';
+      label = 'TWIN BOSSES (2v2)';
+      canCatch = true;
+    }
+  } else if (params.encounterType === 'trainer') {
+    const enc = generateEncounter(params.wave, params.biome, rng, false, 0, 'trainer');
+    enemies = enc.enemies;
+    if (enemies.length < 2) {
+      const extra = generateEncounter(params.wave, params.biome, rng, false);
+      enemies.push(extra.enemies[0]);
+    }
+    format = '2v2_trainer';
+    label = `2v2 Trainer · ${enc.trainerTitle ?? 'Trainer'} ${enc.trainerName ?? ''}`.trim();
+    canCatch = false;
+  } else {
+    // Standard wild wave: ALWAYS 2v2 double battle!
+    const w1 = generateEncounter(params.wave, params.biome, rng, false).enemies[0];
+    const w2 = generateEncounter(params.wave, params.biome, rng, false).enemies[0];
+    enemies = [w1, w2];
+    format = '2v2_wild';
+    label = '2v2 Wild Double Battle';
+    canCatch = true;
+  }
+
+  const activeEnemyIndices = enemies.length >= 2 ? [0, 1] : [0];
+  const hostStartIdx =
+    params.hostParty[params.hostActiveIndex]?.hp > 0
+      ? params.hostActiveIndex
+      : Math.max(0, params.hostParty.findIndex((p) => p.hp > 0));
+  const guestStartIdx =
+    params.guestParty[params.guestActiveIndex]?.hp > 0
+      ? params.guestActiveIndex
+      : Math.max(0, params.guestParty.findIndex((p) => p.hp > 0));
+
+  return {
+    battleId: `coop_${params.wave}_${Date.now().toString(36)}`,
+    wave: params.wave,
+    biomeId: params.biome.id,
+    encounterType: params.encounterType,
+    format,
+    label,
+    canCatch,
+    turn: 1,
+    seed: rng.state,
+    hostName: params.hostName,
+    guestName: params.guestName,
+    hostParty: structuredClone(params.hostParty),
+    hostActiveIndex: hostStartIdx,
+    guestParty: structuredClone(params.guestParty),
+    guestActiveIndex: guestStartIdx,
+    enemies,
+    activeEnemyIndices,
+    log: [`${label} started! Both trainers sent out their leads!`],
+    outcome: null,
+  };
+}
+
+/**
+ * Authoritative 2v2 / 2v1 Co-op Battle Turn Resolver:
+ * Processes switches, Pokéball throws, speed-ordered moves with target selection,
+ * boss shield gating, replacements, EXP/Gold sharing, and victory/defeat.
+ */
+export function resolveCoopBattleTurn(
+  battle: CoopBattleState,
+  hostAction: CoopTurnAction,
+  guestAction: CoopTurnAction
+): CoopBattleState {
+  const next = structuredClone(battle);
+  const rng = new SeededRng((next.seed ^ (next.turn * 7919)) >>> 0);
+  const log: string[] = [];
+
+  // 1. Handle switches first
+  const applySwitch = (role: 'host' | 'guest', action: CoopTurnAction) => {
+    if (action.type !== 'SWITCH') return;
+    const party = role === 'host' ? next.hostParty : next.guestParty;
+    const target = party[action.partyIndex];
+    if (target && target.hp > 0) {
+      if (role === 'host') next.hostActiveIndex = action.partyIndex;
+      else next.guestActiveIndex = action.partyIndex;
+      log.push(`${role === 'host' ? next.hostName : next.guestName} sent out ${getDisplayName(target)}!`);
+    }
+  };
+  applySwitch('host', hostAction);
+  applySwitch('guest', guestAction);
+
+  // 2. Handle Pokéball throws
+  const applyBall = (role: 'host' | 'guest', action: CoopTurnAction) => {
+    if (action.type !== 'BALL') return;
+    const targetIdx = next.activeEnemyIndices.includes(action.targetEnemyIndex)
+      ? action.targetEnemyIndex
+      : next.activeEnemyIndices.find((idx) => next.enemies[idx]?.hp > 0);
+    if (targetIdx === undefined) return;
+    const enemy = next.enemies[targetIdx];
+    if (!enemy || enemy.hp <= 0) return;
+
+    const throwerName = role === 'host' ? next.hostName : next.guestName;
+    if (!next.canCatch) {
+      log.push(`${throwerName} can't catch a Trainer's Pokémon!`);
+      return;
+    }
+    if (enemy.isBoss && (enemy.bossShields ?? 0) > 0) {
+      log.push(`Break ${getDisplayName(enemy)}'s ${enemy.bossShields} Boss Shield(s) before throwing a Pokéball!`);
+      return;
+    }
+
+    const ball = getItem(action.ballId);
+    const sp = getSpecies(enemy.speciesId);
+    const hpFactor = (3 * enemy.maxHp - 2 * enemy.hp) / (3 * enemy.maxHp);
+    const catchScore = Math.min(255, Math.max(1, hpFactor * sp.catchRate * (ball.ballMultiplier ?? 1)));
+    const caught = (ball.ballMultiplier ?? 1) >= 255 || rng.chance(Math.min(0.98, Math.pow(catchScore / 255, 0.72)));
+
+    if (caught) {
+      enemy.hp = 0;
+      const caughtCopy: PokemonInstance = {
+        ...structuredClone(enemy),
+        hp: Math.max(1, Math.floor(enemy.maxHp * 0.5)),
+        isBoss: false,
+        bossShields: undefined,
+        bossMaxShields: undefined,
+      };
+      if (role === 'host') {
+        next.caughtByHost = [...(next.caughtByHost ?? []), caughtCopy];
+      } else {
+        next.caughtByGuest = [...(next.caughtByGuest ?? []), caughtCopy];
+      }
+      log.push(`${throwerName} threw a ${ball.name} and caught ${getDisplayName(enemy)}!`);
+    } else {
+      log.push(`${throwerName} threw a ${ball.name}, but ${getDisplayName(enemy)} broke free!`);
+    }
+  };
+  applyBall('host', hostAction);
+  applyBall('guest', guestAction);
+
+  // 3. Build speed-ordered move queue (Host + Guest + up to 2 active enemies)
+  type Actor = {
+    side: 'host' | 'guest' | 'enemy';
+    mon: PokemonInstance;
+    moveIdx: number;
+    targetEnemyIndex?: number;
+    ownerLabel: string;
+  };
+  const actors: Actor[] = [];
+
+  const hostMon = next.hostParty[next.hostActiveIndex];
+  const guestMon = next.guestParty[next.guestActiveIndex];
+
+  if (hostAction.type === 'MOVE' && hostMon && hostMon.hp > 0) {
+    actors.push({
+      side: 'host',
+      mon: hostMon,
+      moveIdx: hostAction.moveIndex,
+      targetEnemyIndex: hostAction.targetEnemyIndex,
+      ownerLabel: next.hostName,
+    });
+  }
+  if (guestAction.type === 'MOVE' && guestMon && guestMon.hp > 0) {
+    actors.push({
+      side: 'guest',
+      mon: guestMon,
+      moveIdx: guestAction.moveIndex,
+      targetEnemyIndex: guestAction.targetEnemyIndex,
+      ownerLabel: next.guestName,
+    });
+  }
+
+  for (const eIdx of next.activeEnemyIndices) {
+    const foe = next.enemies[eIdx];
+    if (!foe || foe.hp <= 0) continue;
+    const livingAllies = [hostMon, guestMon].filter((m): m is PokemonInstance => Boolean(m && m.hp > 0));
+    if (livingAllies.length === 0) break;
+    const sampleTarget = rng.pick(livingAllies);
+    actors.push({
+      side: 'enemy',
+      mon: foe,
+      moveIdx: chooseEnemyMoveIndex(foe, sampleTarget, rng),
+      ownerLabel: 'Foe',
+    });
+  }
+
+  actors.sort((a, b) => {
+    const pA = getMove(a.mon.moves[a.moveIdx]?.moveId ?? a.mon.moves[0]?.moveId ?? 'tackle').priority ?? 0;
+    const pB = getMove(b.mon.moves[b.moveIdx]?.moveId ?? b.mon.moves[0]?.moveId ?? 'tackle').priority ?? 0;
+    if (pA !== pB) return pB - pA;
+    return getEffectiveSpeed(b.mon) - getEffectiveSpeed(a.mon);
+  });
+
+  // 4. Resolve each action in speed order
+  for (const act of actors) {
+    if (act.mon.hp <= 0) continue;
+    const moveSlot = act.mon.moves[act.moveIdx] ?? act.mon.moves[0];
+    if (!moveSlot) continue;
+    const moveDef = getMove(moveSlot.moveId);
+    if (moveSlot.pp > 0) moveSlot.pp -= 1;
+
+    let target: PokemonInstance | undefined;
+    if (act.side === 'enemy') {
+      const livingAllies = [next.hostParty[next.hostActiveIndex], next.guestParty[next.guestActiveIndex]].filter(
+        (m): m is PokemonInstance => Boolean(m && m.hp > 0)
+      );
+      if (livingAllies.length === 0) break;
+      target = rng.pick(livingAllies);
+    } else {
+      const preferred =
+        act.targetEnemyIndex !== undefined ? next.enemies[act.targetEnemyIndex] : undefined;
+      if (preferred && preferred.hp > 0 && next.activeEnemyIndices.includes(act.targetEnemyIndex!)) {
+        target = preferred;
+      } else {
+        const fallbackIdx = next.activeEnemyIndices.find((idx) => next.enemies[idx]?.hp > 0);
+        target = fallbackIdx !== undefined ? next.enemies[fallbackIdx] : undefined;
+      }
+    }
+    if (!target) break;
+
+    if (moveDef.category === 'status') {
+      if (moveDef.healRatio) {
+        const heal = Math.max(1, Math.floor(act.mon.maxHp * moveDef.healRatio));
+        act.mon.hp = Math.min(act.mon.maxHp, act.mon.hp + heal);
+        log.push(`${act.ownerLabel}'s ${getDisplayName(act.mon)} used ${moveDef.name} (+${heal} HP)!`);
+      } else {
+        log.push(`${act.ownerLabel}'s ${getDisplayName(act.mon)} used ${moveDef.name}!`);
+      }
+      continue;
+    }
+
+    const res = calculateDamage(act.mon, target, moveDef, rng);
+    if (res.effectiveness === 0) {
+      log.push(`${act.ownerLabel}'s ${getDisplayName(act.mon)} used ${moveDef.name} — no effect on ${getDisplayName(target)}!`);
+      continue;
+    }
+
+    let dmg = res.damage;
+    let shieldBroken = false;
+    if (target.isBoss && target.bossShields && target.bossShields > 0 && target.bossMaxShields) {
+      const segSize = Math.max(1, Math.floor(target.maxHp / (target.bossMaxShields + 1)));
+      const nextGateHp = segSize * target.bossShields;
+      if (target.hp - dmg <= nextGateHp) {
+        dmg = Math.max(1, target.hp - nextGateHp);
+        target.bossShields -= 1;
+        shieldBroken = true;
+      }
+    }
+
+    target.hp = Math.max(0, target.hp - dmg);
+    const effTag =
+      res.effectiveness >= 2 ? ' (Super effective!)' : res.effectiveness < 1 ? ' (Not very effective)' : '';
+    const shieldTag = shieldBroken ? ' [SHIELD BROKEN!]' : '';
+    log.push(
+      `${act.ownerLabel}'s ${getDisplayName(act.mon)} used ${moveDef.name} on ${getDisplayName(target)} for ${dmg} dmg!${effTag}${shieldTag}`
+    );
+
+    if (target.hp <= 0) {
+      log.push(`${getDisplayName(target)} fainted!`);
+    }
+  }
+
+  // 5. Bring in reserve trainer enemies if any active enemy slot fainted
+  for (let slotPos = 0; slotPos < next.activeEnemyIndices.length; slotPos++) {
+    const eIdx = next.activeEnemyIndices[slotPos];
+    if (next.enemies[eIdx] && next.enemies[eIdx].hp <= 0) {
+      const reserveIdx = next.enemies.findIndex(
+        (e, i) => e.hp > 0 && !next.activeEnemyIndices.includes(i)
+      );
+      if (reserveIdx !== -1) {
+        next.activeEnemyIndices[slotPos] = reserveIdx;
+        log.push(`Foe sent out ${getDisplayName(next.enemies[reserveIdx])}!`);
+      }
+    }
+  }
+
+  // Auto-advance fainted allied lead to next living member if available
+  if (next.hostParty[next.hostActiveIndex]?.hp <= 0) {
+    const nextAlive = next.hostParty.findIndex((p) => p.hp > 0);
+    if (nextAlive !== -1) {
+      next.hostActiveIndex = nextAlive;
+      log.push(`${next.hostName} sent out ${getDisplayName(next.hostParty[nextAlive])}!`);
+    }
+  }
+  if (next.guestParty[next.guestActiveIndex]?.hp <= 0) {
+    const nextAlive = next.guestParty.findIndex((p) => p.hp > 0);
+    if (nextAlive !== -1) {
+      next.guestActiveIndex = nextAlive;
+      log.push(`${next.guestName} sent out ${getDisplayName(next.guestParty[nextAlive])}!`);
+    }
+  }
+
+  // 6. Check victory / defeat
+  const allEnemiesDown = next.enemies.every((e) => e.hp <= 0);
+  const hostAlive = next.hostParty.some((p) => p.hp > 0);
+  const guestAlive = next.guestParty.some((p) => p.hp > 0);
+
+  if (allEnemiesDown) {
+    const baseGold =
+      next.format === '2v1_raid_boss' || next.format === '2v2_twin_boss'
+        ? 260
+        : next.format === '2v2_trainer'
+          ? 240
+          : 120;
+    const goldEarned = baseGold + next.wave * 26;
+    next.outcome = 'victory';
+    next.goldEarned = goldEarned;
+
+    // Award shared EXP to both players' conscious Pokémon (respecting level cap)
+    const cap = getLevelCapForWave(next.wave);
+    const totalExp = next.enemies.reduce((sum, e) => sum + Math.floor((getSpecies(e.speciesId).baseExp * e.level) / 4.2), 0);
+    for (const party of [next.hostParty, next.guestParty]) {
+      for (const mon of party) {
+        if (mon.hp <= 0 || mon.level >= cap) continue;
+        mon.exp += Math.max(12, Math.floor(totalExp * 0.65));
+        while (mon.level < cap && mon.exp >= expForLevel(mon.level + 1)) {
+          mon.level += 1;
+          recalculatePokemonStats(mon);
+          log.push(`${getDisplayName(mon)} grew to Lv. ${mon.level}!`);
+        }
+        mon.nextLevelExp = expForLevel(mon.level + 1);
+      }
+    }
+    log.push(`Victory! Both trainers earned +${goldEarned}G!`);
+  } else if (!hostAlive && !guestAlive) {
+    next.outcome = 'defeat';
+    log.push('Both trainers ran out of conscious Pokémon!');
+  }
+
+  next.turn += 1;
+  next.seed = rng.state;
+  next.log = log.length > 0 ? log : ['Both sides held their ground!'];
+  return next;
 }
 
 /**

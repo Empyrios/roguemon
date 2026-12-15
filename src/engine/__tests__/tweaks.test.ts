@@ -11,6 +11,7 @@ import { getBattleSpriteChain, getPartyIconChain, getTransformFormSlug } from '.
 import { TYPE_COLORS, getTypeEffectiveness } from '../../data/typesChart';
 import { getMove } from '../../data/moves';
 import { resolveBattleTurn } from '../battleEngine';
+import { createCoopEncounter, resolveCoopBattleTurn } from '../multiplayerEngine';
 import { resolveEventChoice } from '../eventEngine';
 import { createPokemonInstance } from '../pokemonFactory';
 import { SeededRng } from '../prng';
@@ -392,5 +393,82 @@ describe('HYP-128: Transformation-specific battle sprites and form state', () =>
     expect(charizard.activeTransform).toBeDefined();
     tickBattleTransformation(charizard, events);
     expect(charizard.activeTransform).toBeUndefined();
+  });
+});
+
+describe('HYP-131 & HYP-132: 2v2/2v1 Co-op Double Battles & Gen 6-9 Animated Sprites', () => {
+  it('generates 2v2 wild encounters and a mix of stronger 2v1 Raid Bosses & 2v2 Twin Bosses', () => {
+    const rng = new SeededRng(13101);
+    const hostParty = [createPokemonInstance({ speciesId: 4, level: 10, rng })];
+    const guestParty = [createPokemonInstance({ speciesId: 7, level: 10, rng })];
+
+    // Wild Co-op encounter is ALWAYS 2v2
+    const wildBattle = createCoopEncounter({
+      wave: 3,
+      biome: BIOMES.town,
+      encounterType: 'wild',
+      seed: 13101,
+      hostName: 'Ash',
+      guestName: 'Misty',
+      hostParty,
+      guestParty,
+      hostActiveIndex: 0,
+      guestActiveIndex: 0,
+    });
+    expect(wildBattle.format).toBe('2v2_wild');
+    expect(wildBattle.enemies.length).toBe(2);
+    expect(wildBattle.activeEnemyIndices).toEqual([0, 1]);
+
+    // Boss Co-op encounters produce a mix of 2v1 Raid Boss (stronger) and 2v2 Twin Bosses across seeds
+    let raidCount = 0;
+    let twinCount = 0;
+    for (let s = 1; s <= 20; s++) {
+      const b = createCoopEncounter({
+        wave: 10,
+        biome: BIOMES.town,
+        encounterType: 'boss',
+        seed: s * 997,
+        hostName: 'Ash',
+        guestName: 'Misty',
+        hostParty,
+        guestParty,
+        hostActiveIndex: 0,
+        guestActiveIndex: 0,
+      });
+      if (b.format === '2v1_raid_boss') {
+        raidCount++;
+        expect(b.enemies.length).toBe(1);
+        expect(b.enemies[0].bossMaxShields).toBeGreaterThanOrEqual(3); // +1 extra shield
+      } else {
+        twinCount++;
+        expect(b.format).toBe('2v2_twin_boss');
+        expect(b.enemies.length).toBe(2);
+      }
+    }
+    expect(raidCount).toBeGreaterThan(0);
+    expect(twinCount).toBeGreaterThan(0);
+
+    // Resolving a 2v2 turn advances turn, deals damage, and produces log entries
+    const afterTurn = resolveCoopBattleTurn(
+      wildBattle,
+      { type: 'MOVE', moveIndex: 0, targetEnemyIndex: 0 },
+      { type: 'MOVE', moveIndex: 0, targetEnemyIndex: 1 }
+    );
+    expect(afterTurn.turn).toBe(2);
+    expect(afterTurn.log.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('uses animated Showdown GIFs for Gen 6-9 front/back/shiny battle sprites', () => {
+    const scorbunnyFront = getBattleSpriteChain(813, 'scorbunny', 'front', false);
+    expect(scorbunnyFront.primary).toBe('https://play.pokemonshowdown.com/sprites/ani/scorbunny.gif');
+    expect(scorbunnyFront.fallbacks[0]).toBe(
+      'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/showdown/813.gif'
+    );
+
+    const sprigatitoBackShiny = getBattleSpriteChain(906, 'sprigatito', 'back', true);
+    expect(sprigatitoBackShiny.primary).toBe('https://play.pokemonshowdown.com/sprites/ani-back-shiny/sprigatito.gif');
+    expect(sprigatitoBackShiny.fallbacks[0]).toBe(
+      'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/showdown/back/shiny/906.gif'
+    );
   });
 });

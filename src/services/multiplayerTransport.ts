@@ -6,7 +6,12 @@
 
 import mqtt, { MqttClient } from 'mqtt';
 import { PokemonInstance } from '../types/pokemon';
-import { MultiplayerMode, MultiplayerRoomState } from '../engine/multiplayerEngine';
+import {
+  CoopBattleState,
+  CoopTurnAction,
+  MultiplayerMode,
+  MultiplayerRoomState,
+} from '../engine/multiplayerEngine';
 
 export interface PlayerSyncPayload {
   role: 'host' | 'guest';
@@ -50,6 +55,9 @@ export type TransportPacket =
   | { kind: 'TRADE_RESPONSE'; offerId: string; accepted: boolean; hostPartyIndex: number; guestPartyIndex: number }
   | { kind: 'PVP_CHALLENGE'; fromRole: 'host' | 'guest'; checkpointWave: number }
   | { kind: 'PVP_RESULT'; result: PvpResultPayload }
+  | { kind: 'COOP_BATTLE_START'; battle: CoopBattleState }
+  | { kind: 'COOP_ACTION_SUBMIT'; role: 'host' | 'guest'; turn: number; action: CoopTurnAction }
+  | { kind: 'COOP_TURN_RESULT'; battle: CoopBattleState }
   | { kind: 'CHAT_PING'; fromRole: 'host' | 'guest'; fromName: string; text: string }
   | { kind: 'HEARTBEAT'; role: 'host' | 'guest'; ts: number };
 

@@ -61,6 +61,10 @@ export const SpriteImage: React.FC<SpriteImageProps> = ({
     filters.push(`drop-shadow(0 0 10px ${activeTransform.auraColor})`);
   }
 
+  const isSmoothAnimated =
+    variant !== 'icon' && (currentUrl.includes('/ani') || currentUrl.includes('/other/showdown/'));
+  const alignClass = variant === 'icon' ? 'object-contain' : 'object-contain object-bottom';
+
   return (
     <img
       src={currentUrl}
@@ -72,7 +76,7 @@ export const SpriteImage: React.FC<SpriteImageProps> = ({
           setUrlIndex((idx) => idx + 1);
         }
       }}
-      className={`pixelated object-contain select-none ${className}`}
+      className={`${isSmoothAnimated ? '' : 'pixelated'} ${alignClass} select-none ${className}`}
     />
   );
 };
