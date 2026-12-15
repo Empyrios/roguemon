@@ -14,7 +14,7 @@ import { getTypeEffectiveness } from '../data/typesChart';
 import { getItem, ITEMS } from '../data/items';
 import { getCustomForm } from '../data/customForms';
 import { DARK_BIOMES } from '../data/biomes';
-import { tickBattleTransformation } from './transformationEngine';
+import { revertTransformationOnFaint, tickBattleTransformation } from './transformationEngine';
 import { SeededRng } from './prng';
 import {
   applyStatStageDelta,
@@ -1396,6 +1396,7 @@ function finalizeTurn(
 
   // Handle Enemy Faint
   if (enemy.hp <= 0) {
+    revertTransformationOnFaint(enemy);
     events.push({ type: 'FAINT', side: 'enemy', pokemonUid: enemy.uid, name: getDisplayName(enemy) });
     events.push({ type: 'MESSAGE', text: `${getDisplayName(enemy)} fainted!` });
 
@@ -1464,6 +1465,7 @@ function finalizeTurn(
 
   // Handle Player Faint
   if (player.hp <= 0) {
+    revertTransformationOnFaint(player);
     events.push({ type: 'FAINT', side: 'player', pokemonUid: player.uid, name: getDisplayName(player) });
     events.push({ type: 'MESSAGE', text: `${getDisplayName(player)} fainted!` });
 

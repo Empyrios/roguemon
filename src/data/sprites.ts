@@ -3,18 +3,109 @@
 // Gen 6-9 (650..1025): Showdown Smogon 2D gen5 / gen5-back pixel-art PNGs FIRST -> PokéAPI 2D sprites
 // Also computes deterministic 3-Tier Custom Shiny CSS palettes for EVERY single species!
 
-import { ShinyTier } from '../types/pokemon';
+import { ActiveTransformation, ShinyTier } from '../types/pokemon';
 
 export interface SpriteChain {
   primary: string;
   fallbacks: string[];
 }
 
+export const MEGA_FORM_SLUGS: Record<number, string> = {
+  3: 'venusaur-mega',
+  6: 'charizard-megax',
+  9: 'blastoise-mega',
+  18: 'pidgeot-mega',
+  65: 'alakazam-mega',
+  94: 'gengar-mega',
+  130: 'gyarados-mega',
+  142: 'aerodactyl-mega',
+  150: 'mewtwo-megay',
+  181: 'ampharos-mega',
+  212: 'scizor-mega',
+  214: 'heracross-mega',
+  229: 'houndoom-mega',
+  248: 'tyranitar-mega',
+  254: 'sceptile-mega',
+  257: 'blaziken-mega',
+  260: 'swampert-mega',
+  282: 'gardevoir-mega',
+  306: 'aggron-mega',
+  359: 'absol-mega',
+  373: 'salamence-mega',
+  376: 'metagross-mega',
+  384: 'rayquaza-mega',
+  445: 'garchomp-mega',
+  448: 'lucario-mega',
+};
+
+export const GMAX_FORM_SLUGS: Record<number, string> = {
+  3: 'venusaur-gmax',
+  6: 'charizard-gmax',
+  9: 'blastoise-gmax',
+  25: 'pikachu-gmax',
+  68: 'machamp-gmax',
+  94: 'gengar-gmax',
+  131: 'lapras-gmax',
+  133: 'eevee-gmax',
+  143: 'snorlax-gmax',
+  812: 'rillaboom-gmax',
+  815: 'cinderace-gmax',
+  818: 'inteleon-gmax',
+  823: 'corviknight-gmax',
+  849: 'toxtricity-gmax',
+  861: 'grimmsnarl-gmax',
+  884: 'duraludon-gmax',
+  892: 'urshifu-gmax',
+};
+
+export const PRIMAL_FORM_SLUGS: Record<number, string> = {
+  382: 'kyogre-primal',
+  383: 'groudon-primal',
+};
+
+export const ULTRA_BURST_FORM_SLUGS: Record<number, string> = {
+  800: 'necrozma-ultra',
+};
+
+export const SPECIES_BATTLE_FORM_SLUGS: Record<number, string> = {
+  658: 'greninja-ash',
+  681: 'aegislash-blade',
+  718: 'zygarde-complete',
+  888: 'zacian-crowned',
+  889: 'zamazenta-crowned',
+  964: 'palafin-hero',
+  1017: 'ogerpon',
+  1024: 'terapagos-stellar',
+};
+
+/** Resolve the Showdown sprite slug for an active transformation form, or null if base species sprite is used */
+export function getTransformFormSlug(
+  speciesId: number,
+  activeTransform?: ActiveTransformation
+): string | null {
+  if (!activeTransform) return null;
+  switch (activeTransform.type) {
+    case 'mega':
+      return MEGA_FORM_SLUGS[speciesId] ?? null;
+    case 'gigantamax':
+      return GMAX_FORM_SLUGS[speciesId] ?? null;
+    case 'primal':
+      return PRIMAL_FORM_SLUGS[speciesId] ?? null;
+    case 'ultra_burst':
+      return ULTRA_BURST_FORM_SLUGS[speciesId] ?? null;
+    case 'species_form':
+      return SPECIES_BATTLE_FORM_SLUGS[speciesId] ?? null;
+    default:
+      return null;
+  }
+}
+
 export function getBattleSpriteChain(
   speciesId: number,
   slug: string,
   side: 'front' | 'back',
-  shiny: boolean
+  shiny: boolean,
+  activeTransform?: ActiveTransformation
 ): SpriteChain {
   const cleanSlug = slug.toLowerCase().replace(/[^a-z0-9]/g, '');
 
@@ -23,6 +114,11 @@ export function getBattleSpriteChain(
     side === 'front'
       ? shiny ? 'gen5-shiny' : 'gen5'
       : shiny ? 'gen5-back-shiny' : 'gen5-back';
+
+  const sdAniFolder =
+    side === 'front'
+      ? shiny ? 'ani-shiny' : 'ani'
+      : shiny ? 'ani-back-shiny' : 'ani-back';
 
   const sdGen5Url = `https://play.pokemonshowdown.com/sprites/${sdGen5Folder}/${cleanSlug}.png`;
   const sdGen5FrontFallback = `https://play.pokemonshowdown.com/sprites/${shiny ? 'gen5-shiny' : 'gen5'}/${cleanSlug}.png`;
@@ -35,6 +131,20 @@ export function getBattleSpriteChain(
       : shiny
         ? `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/back/shiny/${speciesId}.png`
         : `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/back/${speciesId}.png`;
+
+  // If the Pokémon has an active form-changing transformation (Mega, G-Max, Primal, Ultra Burst, Battle Form),
+  // prioritize the transformation-specific Showdown sprites (with shiny + back support) before falling back to base art.
+  const formSlug = getTransformFormSlug(speciesId, activeTransform);
+  if (formSlug) {
+    const formGen5 = `https://play.pokemonshowdown.com/sprites/${sdGen5Folder}/${formSlug}.png`;
+    const formAni = `https://play.pokemonshowdown.com/sprites/${sdAniFolder}/${formSlug}.gif`;
+    const formGen5Front = `https://play.pokemonshowdown.com/sprites/${shiny ? 'gen5-shiny' : 'gen5'}/${formSlug}.png`;
+    const formDex = `https://play.pokemonshowdown.com/sprites/${shiny ? 'dex-shiny' : 'dex'}/${formSlug}.png`;
+    return {
+      primary: formGen5,
+      fallbacks: [formAni, formGen5Front, formDex, sdGen5Url, sdGen5FrontFallback, pokeApiBase],
+    };
+  }
 
   // Gen 1-5 (1..649): animated Gen 5 BW 2D pixel-art GIFs first, then 2D Gen 5 static PNGs
   if (speciesId <= 649) {
@@ -73,13 +183,28 @@ export function getBattleSpriteChain(
   };
 }
 
-export function getPartyIconChain(speciesId: number, slug: string, shiny = false): SpriteChain {
+export function getPartyIconChain(
+  speciesId: number,
+  slug: string,
+  shiny = false,
+  activeTransform?: ActiveTransformation
+): SpriteChain {
   const cleanSlug = slug.toLowerCase().replace(/[^a-z0-9]/g, '');
   const sdGen5Front = `https://play.pokemonshowdown.com/sprites/${shiny ? 'gen5-shiny' : 'gen5'}/${cleanSlug}.png`;
   const pokeApiIcon = `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/versions/generation-viii/icons/${speciesId}.png`;
   const pokeApiStatic = shiny
     ? `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/shiny/${speciesId}.png`
     : `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${speciesId}.png`;
+
+  const formSlug = getTransformFormSlug(speciesId, activeTransform);
+  if (formSlug) {
+    const formGen5Front = `https://play.pokemonshowdown.com/sprites/${shiny ? 'gen5-shiny' : 'gen5'}/${formSlug}.png`;
+    const formDex = `https://play.pokemonshowdown.com/sprites/${shiny ? 'dex-shiny' : 'dex'}/${formSlug}.png`;
+    return {
+      primary: formGen5Front,
+      fallbacks: [formDex, sdGen5Front, pokeApiStatic],
+    };
+  }
 
   return {
     primary: shiny || speciesId > 898 ? sdGen5Front : pokeApiIcon,

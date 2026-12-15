@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  ActiveTransformation,
   BattleAction,
   BattleEvent,
   MetaSave,
@@ -52,6 +53,105 @@ interface FloatingHitText {
   text: string;
   color: string;
 }
+
+function getTransformShortBadge(t: ActiveTransformation): { label: string; colorClass: string } {
+  switch (t.type) {
+    case 'mega':
+      return { label: 'MEGA', colorClass: 'bg-fuchsia-600 border-fuchsia-300 text-white' };
+    case 'gigantamax':
+      return {
+        label: `G-MAX${t.turnsRemaining ? ` ${t.turnsRemaining}T` : ''}`,
+        colorClass: 'bg-rose-600 border-rose-300 text-white',
+      };
+    case 'dynamax':
+      return {
+        label: `D-MAX${t.turnsRemaining ? ` ${t.turnsRemaining}T` : ''}`,
+        colorClass: 'bg-red-600 border-red-300 text-white',
+      };
+    case 'tera':
+      return {
+        label: `TERA ${(t.teraType ?? '').toUpperCase()}`.trim(),
+        colorClass: 'bg-cyan-500 border-cyan-200 text-slate-950',
+      };
+    case 'z_move':
+      return { label: 'Z-POWER', colorClass: 'bg-amber-400 border-amber-200 text-slate-950' };
+    case 'primal':
+      return { label: 'PRIMAL', colorClass: 'bg-orange-600 border-orange-300 text-white' };
+    case 'ultra_burst':
+      return { label: 'ULTRA', colorClass: 'bg-yellow-400 border-yellow-200 text-slate-950' };
+    case 'species_form':
+      return { label: 'FORM', colorClass: 'bg-emerald-600 border-emerald-300 text-white' };
+  }
+}
+
+const TransformVisualOverlay: React.FC<{ transform: ActiveTransformation; compact?: boolean }> = ({
+  transform,
+  compact = false,
+}) => {
+  const isMax = transform.type === 'gigantamax' || transform.type === 'dynamax';
+  const isTera = transform.type === 'tera';
+  const teraHex = transform.teraType ? TYPE_COLORS[transform.teraType]?.hex ?? transform.auraColor : transform.auraColor;
+
+  return (
+    <>
+      {/* Pulsing transformation energy aura */}
+      <motion.div
+        animate={{ scale: isMax ? [1.02, 1.16, 1.02] : [0.94, 1.1, 0.94], opacity: [0.55, 0.92, 0.55] }}
+        transition={{ duration: 1.5, repeat: Infinity }}
+        className="absolute inset-0 -m-3 rounded-full pointer-events-none blur-md z-0"
+        style={{
+          background: `radial-gradient(circle, ${transform.auraColor} 0%, transparent 72%)`,
+        }}
+      />
+
+      {/* Terastallisation Crystalline Crown Jewel Overlay */}
+      {isTera && (
+        <motion.div
+          animate={{ y: [-1, -4, -1], scale: [0.98, 1.05, 0.98] }}
+          transition={{ duration: 1.6, repeat: Infinity }}
+          className={`absolute left-1/2 -translate-x-1/2 pointer-events-none z-20 flex flex-col items-center ${
+            compact ? '-top-3' : '-top-4'
+          }`}
+          aria-hidden="true"
+        >
+          <svg
+            width={compact ? 30 : 38}
+            height={compact ? 24 : 30}
+            viewBox="0 0 40 32"
+            className="drop-shadow-[0_0_8px_rgba(255,255,255,0.9)]"
+          >
+            <polygon
+              points="20,1 32,12 27,28 13,28 8,12"
+              fill={teraHex}
+              fillOpacity="0.92"
+              stroke="#ffffff"
+              strokeWidth="2"
+            />
+            <polygon points="20,1 26,12 20,28 14,12" fill="#ffffff" fillOpacity="0.32" />
+            <polygon points="4,15 11,11 13,25" fill={teraHex} fillOpacity="0.8" stroke="#ffffff" strokeWidth="1.5" />
+            <polygon points="36,15 29,11 27,25" fill={teraHex} fillOpacity="0.8" stroke="#ffffff" strokeWidth="1.5" />
+          </svg>
+        </motion.div>
+      )}
+
+      {/* Gigantamax / Dynamax Floating Crimson Clouds */}
+      {isMax && (
+        <motion.div
+          animate={{ y: [-1, -5, -1], opacity: [0.85, 1, 0.85] }}
+          transition={{ duration: 1.8, repeat: Infinity }}
+          className={`absolute left-1/2 -translate-x-1/2 pointer-events-none z-20 flex items-center gap-1 ${
+            compact ? '-top-4' : '-top-6'
+          }`}
+          aria-hidden="true"
+        >
+          <span className="w-5 h-2 rounded-full bg-rose-500/90 border border-rose-200/80 shadow-[0_0_8px_rgba(244,63,94,0.95)]" />
+          <span className="w-7 h-2.5 rounded-full bg-red-500/95 border border-rose-100/90 shadow-[0_0_10px_rgba(239,68,68,0.95)] -mt-1.5" />
+          <span className="w-5 h-2 rounded-full bg-rose-500/90 border border-rose-200/80 shadow-[0_0_8px_rgba(244,63,94,0.95)]" />
+        </motion.div>
+      )}
+    </>
+  );
+};
 
 interface BattleScreenProps {
   run: RunState;
@@ -106,9 +206,24 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
   const enemySp = getSpecies(enemy.speciesId);
   const playerForm = getCustomForm(player.customFormId);
   const enemyForm = getCustomForm(enemy.customFormId);
+  const playerTypes = getEffectiveTypes(player);
   const enemyTypes = getEffectiveTypes(enemy);
-  const playerDisplayName = playerForm ? `${playerForm.name} ${playerSp.name}` : playerSp.name;
-  const enemyDisplayName = enemyForm ? `${enemyForm.name} ${enemySp.name}` : enemySp.name;
+  const playerBaseName = playerForm ? `${playerForm.name} ${playerSp.name}` : playerSp.name;
+  const enemyBaseName = enemyForm ? `${enemyForm.name} ${enemySp.name}` : enemySp.name;
+  const usesDistinctFormTitle = (t?: ActiveTransformation) =>
+    t?.type === 'mega' || t?.type === 'primal' || t?.type === 'ultra_burst' || t?.type === 'species_form';
+  const playerDisplayName = usesDistinctFormTitle(player.activeTransform)
+    ? player.activeTransform!.formName
+    : playerBaseName;
+  const enemyDisplayName = usesDistinctFormTitle(enemy.activeTransform)
+    ? enemy.activeTransform!.formName
+    : enemyBaseName;
+  const playerTransformBadge = player.activeTransform ? getTransformShortBadge(player.activeTransform) : null;
+  const enemyTransformBadge = enemy.activeTransform ? getTransformShortBadge(enemy.activeTransform) : null;
+  const playerIsMax =
+    player.activeTransform?.type === 'gigantamax' || player.activeTransform?.type === 'dynamax';
+  const enemyIsMax =
+    enemy.activeTransform?.type === 'gigantamax' || enemy.activeTransform?.type === 'dynamax';
 
   // Force switch tab if active Pokémon fainted
   useEffect(() => {
@@ -400,6 +515,8 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
 
   const playerShinyStyle = getCustomShinyStyle(player.speciesId, player.shinyTier ?? (player.shiny ? 1 : 0));
   const enemyShinyStyle = getCustomShinyStyle(enemy.speciesId, enemy.shinyTier ?? (enemy.shiny ? 1 : 0));
+  const availableTransforms =
+    onTransform && !requiresForcedSwitch ? getAvailableTransformations(run, player) : [];
 
   return (
     <div className="h-[100dvh] w-full flex flex-col bg-slate-950 safe-top safe-bottom safe-x overflow-hidden select-none">
@@ -528,8 +645,13 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                 </div>
               </div>
 
-              {/* Types + Form + Status */}
+              {/* Types + Form + Transform + Status */}
               <div className="flex items-center gap-1 mt-0.5 flex-wrap">
+                {enemyTransformBadge && (
+                  <span className={`px-1 py-0.5 font-pixel text-[8px] rounded-sm border ${enemyTransformBadge.colorClass}`}>
+                    {enemyTransformBadge.label}
+                  </span>
+                )}
                 {enemyForm && (
                   <span className={`px-1 py-0.5 font-pixel text-[8px] rounded-sm border ${enemyForm.badgeClass}`}>
                     {enemyForm.badgeText}
@@ -591,7 +713,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
             {/* Player Platform & Back Sprite (Bottom-Left) + Visible Enchantment Aura */}
             <div className="relative self-end pb-1 sm:pb-3">
               <BattlePad biomeId={run.biomeId} size="player" />
-              {primaryEnchantAura && player.hp > 0 && (
+              {primaryEnchantAura && !player.activeTransform && player.hp > 0 && (
                 <motion.div
                   animate={{ scale: [0.95, 1.08, 0.95], opacity: [0.55, 0.9, 0.55] }}
                   transition={{ duration: 1.8, repeat: Infinity }}
@@ -601,16 +723,20 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                   }}
                 />
               )}
+              {player.activeTransform && player.hp > 0 && (
+                <TransformVisualOverlay transform={player.activeTransform} />
+              )}
               <motion.div
-                key={player.uid}
+                key={`${player.uid}_${player.activeTransform?.type ?? 'base'}`}
                 initial={{ x: -50, opacity: 0 }}
                 animate={{
                   x: playerLunge ? 34 : playerHit ? -14 : 0,
                   y: playerLunge ? -16 : 0,
+                  scale: playerIsMax ? 1.24 : 1,
                   opacity: player.hp <= 0 ? 0.15 : playerHit ? 0.5 : 1,
                 }}
                 transition={{ duration: 0.18 }}
-                className="relative z-10 cursor-pointer"
+                className="relative z-10 cursor-pointer origin-bottom"
                 onClick={() => setInspectMon({ mon: player, label: 'Your Active Pokémon' })}
               >
                 <SpriteImage
@@ -619,6 +745,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                   shiny={player.shiny}
                   shinyTier={player.shinyTier}
                   customFormId={player.customFormId}
+                  activeTransform={player.activeTransform}
                   className="w-28 h-28 sm:w-40 sm:h-40 drop-shadow-[0_6px_8px_rgba(0,0,0,0.65)]"
                 />
               </motion.div>
@@ -687,27 +814,34 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                   )}
                 </motion.div>
               ) : (
-                <motion.div
-                  key={enemy.uid}
-                  initial={{ x: 50, opacity: 0 }}
-                  animate={{
-                    x: enemyLunge ? -34 : enemyHit ? 14 : 0,
-                    y: enemyLunge ? 16 : 0,
-                    opacity: enemy.hp <= 0 ? 0.15 : enemyHit ? 0.5 : 1,
-                  }}
-                  transition={{ duration: 0.18 }}
-                  className="relative z-10 cursor-pointer"
-                  onClick={() => setInspectMon({ mon: enemy, label: enemy.isBoss ? 'Biome Boss' : 'Foe' })}
-                >
-                  <SpriteImage
-                    speciesId={enemy.speciesId}
-                    variant="front"
-                    shiny={enemy.shiny}
-                    shinyTier={enemy.shinyTier}
-                    customFormId={enemy.customFormId}
-                    className="w-24 h-24 sm:w-36 sm:h-36 drop-shadow-[0_6px_8px_rgba(0,0,0,0.65)]"
-                  />
-                </motion.div>
+                <div className="relative">
+                  {enemy.activeTransform && enemy.hp > 0 && (
+                    <TransformVisualOverlay transform={enemy.activeTransform} compact />
+                  )}
+                  <motion.div
+                    key={`${enemy.uid}_${enemy.activeTransform?.type ?? 'base'}`}
+                    initial={{ x: 50, opacity: 0 }}
+                    animate={{
+                      x: enemyLunge ? -34 : enemyHit ? 14 : 0,
+                      y: enemyLunge ? 16 : 0,
+                      scale: enemyIsMax ? 1.24 : 1,
+                      opacity: enemy.hp <= 0 ? 0.15 : enemyHit ? 0.5 : 1,
+                    }}
+                    transition={{ duration: 0.18 }}
+                    className="relative z-10 cursor-pointer origin-bottom"
+                    onClick={() => setInspectMon({ mon: enemy, label: enemy.isBoss ? 'Biome Boss' : 'Foe' })}
+                  >
+                    <SpriteImage
+                      speciesId={enemy.speciesId}
+                      variant="front"
+                      shiny={enemy.shiny}
+                      shinyTier={enemy.shinyTier}
+                      customFormId={enemy.customFormId}
+                      activeTransform={enemy.activeTransform}
+                      className="w-24 h-24 sm:w-36 sm:h-36 drop-shadow-[0_6px_8px_rgba(0,0,0,0.65)]"
+                    />
+                  </motion.div>
+                </div>
               )}
 
               {/* Floating Damage / Stat Texts for Enemy */}
@@ -741,16 +875,6 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                       {playerShinyStyle.stars}
                     </span>
                   )}
-                  {playerForm && (
-                    <span className={`px-1 py-0.5 font-pixel text-[8px] rounded-sm border shrink-0 ${playerForm.badgeClass}`}>
-                      {playerForm.badgeText}
-                    </span>
-                  )}
-                  {player.status && (
-                    <span className="px-1.5 py-0.5 bg-fuchsia-600 text-white font-pixel text-[8px] rounded-sm shrink-0">
-                      {player.status}
-                    </span>
-                  )}
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
                   <span className="font-pixel text-[11px] text-emerald-300">Lv.{player.level}</span>
@@ -763,6 +887,29 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                   </button>
                 </div>
               </div>
+
+              {/* Player Badges & Active Types (reflects Mega/Tera/G-Max/Primal/Custom Form/Status) */}
+              {(playerTransformBadge || playerForm || player.status) && (
+                <div className="flex items-center gap-1 mt-0.5 flex-wrap">
+                  {playerTransformBadge && (
+                    <span className={`px-1 py-0.5 font-pixel text-[8px] rounded-sm border shrink-0 ${playerTransformBadge.colorClass}`}>
+                      {playerTransformBadge.label}
+                    </span>
+                  )}
+                  {playerForm && (
+                    <span className={`px-1 py-0.5 font-pixel text-[8px] rounded-sm border shrink-0 ${playerForm.badgeClass}`}>
+                      {playerForm.badgeText}
+                    </span>
+                  )}
+                  {player.activeTransform &&
+                    playerTypes.map((t) => <TypeBadge key={t} type={t} />)}
+                  {player.status && (
+                    <span className="px-1.5 py-0.5 bg-fuchsia-600 text-white font-pixel text-[8px] rounded-sm shrink-0">
+                      {player.status}
+                    </span>
+                  )}
+                </div>
+              )}
 
               {/* Player HP Bar */}
               <div className="mt-1 h-3 bg-slate-900 rounded-sm border border-slate-600 overflow-hidden">
@@ -846,9 +993,9 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
             {/* FIGHT TAB: Optional Transformation Bar + 2x2 Move Grid */}
             {tab === 'fight' && (
               <div className="space-y-2">
-                {onTransform && getAvailableTransformations(run, player).length > 0 && !requiresForcedSwitch && (
+                {onTransform && availableTransforms.length > 0 && (
                   <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                    {getAvailableTransformations(run, player).map((tType) => {
+                    {availableTransforms.map((tType) => {
                       const tMeta = TRANSFORM_LABELS[tType];
                       return (
                         <button
@@ -1030,7 +1177,15 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                         className="w-full text-left pr-6"
                       >
                         <div className="flex items-center gap-1.5">
-                          <SpriteImage speciesId={mon.speciesId} variant="icon" shiny={mon.shiny} className="w-8 h-8 shrink-0" />
+                          <SpriteImage
+                            speciesId={mon.speciesId}
+                            variant="icon"
+                            shiny={mon.shiny}
+                            shinyTier={mon.shinyTier}
+                            customFormId={mon.customFormId}
+                            activeTransform={mon.activeTransform}
+                            className="w-8 h-8 shrink-0"
+                          />
                           <div className="min-w-0">
                             <div className="font-pixel text-[11px] text-white truncate">{sp.name}</div>
                             <div className="text-[10px] text-slate-400">

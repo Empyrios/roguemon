@@ -106,7 +106,13 @@ export function getEnemyLevelForWave(wave: number, isBoss: boolean): number {
   const prevCap = wave <= 10 ? 5 : getLevelCapForWave(wave - 10);
   const ratio = (biomeWave - 1) / 9;
   const base = Math.round(prevCap + ratio * (cap - prevCap));
-  if (isBoss) return cap + (wave >= 50 ? 2 : 1);
+  if (isBoss) {
+    // Scale boss level from current wave progression (+2 over wild baseline),
+    // capped at the current wave's level cap (+1 from wave 50+) so bosses stay
+    // challenging via shields & species pools without overwhelming level inflation.
+    const maxBossLevel = cap + (wave >= 50 ? 1 : 0);
+    return Math.max(5, Math.min(maxBossLevel, base + 2));
+  }
   return Math.max(3, base);
 }
 

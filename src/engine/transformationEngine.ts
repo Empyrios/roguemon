@@ -7,17 +7,21 @@ import {
   ULTRA_BURST_SPECIES,
 } from '../data/transformations';
 import { getSpecies } from '../data/species';
+import { TYPE_COLORS } from '../data/typesChart';
 import { getEffectiveTypes } from './stats';
 import { getDisplayName } from './pokemonFactory';
 
-/** Return all transformation types currently eligible for `mon` in `state` (enforcing anti-stacking!) */
+/** Return all transformation types currently eligible for `mon` in `state` (enforcing unlocks, encounter state & anti-stacking!) */
 export function getAvailableTransformations(
   state: RunState,
   mon: PokemonInstance
 ): TransformationType[] {
-  if (mon.hp <= 0) return [];
+  if (!mon || mon.hp <= 0) return [];
   // Strict anti-stacking: max 1 major transformation per battle, and no stacking on an already transformed mon
   if (state.transformUsedThisBattle || mon.activeTransform) return [];
+  // Require an active living enemy in the encounter
+  const activeEnemy = state.encounter?.enemies?.[state.encounter.activeEnemyIndex];
+  if (!activeEnemy || activeEnemy.hp <= 0) return [];
 
   const unlocked = new Set(state.unlockedTransforms ?? []);
   const available: TransformationType[] = [];
@@ -49,6 +53,15 @@ export function getAvailableTransformations(
   return available;
 }
 
+/** Authoritative single-source-of-truth eligibility check shared by UI visibility and engine validation */
+export function canActivateTransformation(
+  state: RunState,
+  mon: PokemonInstance,
+  type: TransformationType
+): boolean {
+  return getAvailableTransformations(state, mon).includes(type);
+}
+
 /** Activate a transformation on `mon` during battle and emit a TRANSFORM BattleEvent */
 export function activateTransformation(
   state: RunState,
@@ -56,8 +69,7 @@ export function activateTransformation(
   type: TransformationType,
   side: 'player' | 'enemy' = 'player'
 ): { ok: boolean; events: BattleEvent[] } {
-  const available = getAvailableTransformations(state, mon);
-  if (side === 'player' && !available.includes(type)) {
+  if (side === 'player' && !canActivateTransformation(state, mon, type)) {
     return { ok: false, events: [] };
   }
 
@@ -148,14 +160,15 @@ export function activateTransformation(
     }
     case 'tera': {
       const teraType = mon.teraType ?? getEffectiveTypes(mon)[0];
+      const teraHex = TYPE_COLORS[teraType]?.hex ?? '#22d3ee';
       active = {
         type: 'tera',
         formName: `Tera-${teraType.toUpperCase()} ${sp.name}`,
         teraType,
         overrideTypes: [teraType],
         statMults: { atk: 1.12, spa: 1.12 },
-        auraColor: '#22d3ee',
-        spriteFilter: 'brightness(1.18) saturate(1.65) drop-shadow(0 0 12px rgba(34,211,238,0.95))',
+        auraColor: teraHex,
+        spriteFilter: `brightness(1.18) saturate(1.65) drop-shadow(0 0 12px ${teraHex})`,
       };
       break;
     }
@@ -210,6 +223,15 @@ export function tickBattleTransformation(mon: PokemonInstance, events: BattleEve
     mon.activeTransform = undefined;
     events.push({ type: 'MESSAGE', text: `${prevName} returned to normal!` });
   }
+}
+
+/** Revert an active transformation when a Pokémon faints so sprite & maxHp stay clean */
+export function revertTransformationOnFaint(mon: PokemonInstance): void {
+  if (!mon.activeTransform) return;
+  if (mon.activeTransform.type === 'dynamax' || mon.activeTransform.type === 'gigantamax') {
+    mon.maxHp = mon.stats.hp;
+  }
+  mon.activeTransform = undefined;
 }
 
 /** Clear all battle-only transformations when a battle ends */

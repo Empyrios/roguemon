@@ -11,6 +11,7 @@ import { audio } from '../services/audio';
 interface AdventureMapScreenProps {
   run: RunState;
   onSelectNode: (node: AdventureMapNode) => void;
+  onSelectLead: (partyIndex: number) => void;
   onOpenFusionLab: () => void;
   onReturnToTitle: () => void;
 }
@@ -18,6 +19,7 @@ interface AdventureMapScreenProps {
 export const AdventureMapScreen: React.FC<AdventureMapScreenProps> = ({
   run,
   onSelectNode,
+  onSelectLead,
   onOpenFusionLab,
   onReturnToTitle,
 }) => {
@@ -171,7 +173,7 @@ export const AdventureMapScreen: React.FC<AdventureMapScreenProps> = ({
                   }`}
                 >
                   <span className="text-lg leading-none">{meta.icon}</span>
-                  <span className="font-pixel text-[8px] mt-0.5 max-w-[72px] truncate">
+                  <span className="font-pixel text-[8px] mt-0.5 max-w-[108px] truncate">
                     {node.label}
                   </span>
                   {isDone && (
@@ -204,16 +206,32 @@ export const AdventureMapScreen: React.FC<AdventureMapScreenProps> = ({
 
           {/* Party Strip */}
           <div className="space-y-1.5">
-            <div className="font-pixel text-[10px] text-slate-400 uppercase">Your Party ({run.party.length}/6)</div>
+            <div className="font-pixel text-[10px] text-slate-400 uppercase">
+              Your Party ({run.party.length}/6) · Click healthy to set Lead
+            </div>
             <div className="grid grid-cols-2 lg:grid-cols-1 gap-1.5">
-              {run.party.map((mon) => {
+              {run.party.map((mon, idx) => {
                 const sp = getSpecies(mon.speciesId);
                 const pct = Math.round((mon.hp / Math.max(1, mon.maxHp)) * 100);
+                const isLead = idx === run.activePartyIndex && mon.hp > 0;
                 return (
                   <div
                     key={mon.uid}
-                    onClick={() => setInspectMon(mon)}
-                    className="cursor-pointer bg-slate-950/80 hover:bg-slate-800 border border-slate-800 rounded-lg p-1.5 flex items-center justify-between gap-2"
+                    onClick={() => {
+                      if (mon.hp > 0) {
+                        audio.playBlip();
+                        onSelectLead(idx);
+                      } else {
+                        setInspectMon(mon);
+                      }
+                    }}
+                    className={`cursor-pointer rounded-lg p-1.5 flex items-center justify-between gap-2 border-2 transition ${
+                      isLead
+                        ? 'bg-emerald-950/50 border-emerald-400'
+                        : mon.hp <= 0
+                          ? 'bg-slate-950/60 border-rose-900/70 opacity-65'
+                          : 'bg-slate-950/80 hover:bg-slate-800 border-slate-800 hover:border-amber-400/70'
+                    }`}
                   >
                     <div className="flex items-center gap-2 min-w-0">
                       <SpriteImage
@@ -225,8 +243,15 @@ export const AdventureMapScreen: React.FC<AdventureMapScreenProps> = ({
                         className="w-8 h-8 shrink-0"
                       />
                       <div className="min-w-0">
-                        <div className="font-pixel text-[10px] text-white truncate">
-                          {mon.fusion ? mon.fusion.fusedName : sp.name}
+                        <div className="flex items-center gap-1">
+                          <span className="font-pixel text-[10px] text-white truncate">
+                            {mon.fusion ? mon.fusion.fusedName : sp.name}
+                          </span>
+                          {isLead && (
+                            <span className="px-1 py-0.2 rounded-sm bg-emerald-500/20 border border-emerald-400/70 font-pixel text-[7px] text-emerald-300 shrink-0">
+                              LEAD
+                            </span>
+                          )}
                         </div>
                         <div className="text-[9px] font-pixel text-slate-400">
                           Lv.{mon.level} · {mon.hp}/{mon.maxHp} HP
@@ -240,7 +265,16 @@ export const AdventureMapScreen: React.FC<AdventureMapScreenProps> = ({
                           style={{ width: `${pct}%` }}
                         />
                       </div>
-                      <Info className="w-3.5 h-3.5 text-slate-400" />
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setInspectMon(mon);
+                        }}
+                        aria-label={`Inspect ${sp.name}`}
+                        className="p-0.5 text-slate-400 hover:text-amber-300"
+                      >
+                        <Info className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </div>
                 );

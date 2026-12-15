@@ -5,7 +5,8 @@ import { getSpecies } from '../data/species';
 import { rollRandomCustomForm } from '../data/customForms';
 import { SeededRng } from './prng';
 import { addHeldItem, applyStatStageDelta, expForLevel } from './stats';
-import { applyTransformItem } from './runEngine';
+import { applyTransformItem, ensureValidActivePartyIndex } from './runEngine';
+import { clearBattleTransformations } from './transformationEngine';
 import { createPokemonInstance, fullHealPokemon, recalculatePokemonStats } from './pokemonFactory';
 
 const ENCHANT_ITEMS = ITEM_LIST.filter((i) => i.category === 'enchant');
@@ -251,6 +252,8 @@ export function resolveEventChoice(
 
     case 'ambush_battle':
     case 'legendary_battle': {
+      ensureValidActivePartyIndex(state);
+      clearBattleTransformations(state);
       const isLeg = choice.outcome === 'legendary_battle';
       const targetId = isLeg ? rng.pick(LEGENDARY_IDS) : rng.pick([25, 133, 214, 215, 359, 448, 570, 778]);
       const lvl = Math.max(5, Math.min(state.levelCap + 1, (lead?.level ?? 5) + (isLeg ? 2 : 0)));

@@ -19,9 +19,11 @@ import {
   buyShopItem,
   claimLootReward,
   createNewRun,
+  ensureValidActivePartyIndex,
   generateEncounter,
   rerollShopLoot,
   rollPostWaveLoot,
+  selectLeadPokemon,
   StarterDraftSelection,
   transferHeldItem,
 } from './engine/runEngine';
@@ -29,7 +31,7 @@ import { generateAdventureMap } from './engine/mapGenerator';
 import { resolveEventChoice, selectRandomEvent } from './engine/eventEngine';
 import { fusePartyPokemon, unfusePartyPokemon } from './engine/fusionEngine';
 import { prepareRivalEncounter } from './engine/rivalEngine';
-import { activateTransformation } from './engine/transformationEngine';
+import { activateTransformation, clearBattleTransformations } from './engine/transformationEngine';
 import { SeededRng } from './engine/prng';
 import { getLevelCapForWave } from './engine/stats';
 import {
@@ -180,6 +182,8 @@ export const App: React.FC = () => {
         break;
       }
       case 'rival': {
+        ensureValidActivePartyIndex(cloned);
+        clearBattleTransformations(cloned);
         const { encounter, dialogue } = prepareRivalEncounter(cloned);
         cloned.encounter = encounter;
         cloned.phase = 'battle';
@@ -189,10 +193,10 @@ export const App: React.FC = () => {
       }
       case 'trainer':
       case 'elite': {
-        const waveForGen = cloned.wave;
-        const enc = generateEncounter(Math.floor((waveForGen - 1) / 10) * 10 + 10, biome, rng, false);
-        // Ensure trainer encounter
-        cloned.encounter = enc.type === 'trainer' ? enc : prepareRivalEncounter(cloned).encounter;
+        ensureValidActivePartyIndex(cloned);
+        clearBattleTransformations(cloned);
+        const enc = generateEncounter(cloned.wave, biome, rng, false, 0, 'trainer');
+        cloned.encounter = enc;
         if (node.type === 'elite') {
           cloned.encounter.trainerTitle = 'Elite Ace';
         }
@@ -201,9 +205,10 @@ export const App: React.FC = () => {
         break;
       }
       case 'boss': {
-        // Guaranteed Boss wave
-        const bossWave = Math.floor((cloned.wave - 1) / 10) * 10 + 20;
-        const enc = generateEncounter(bossWave, biome, rng, true);
+        ensureValidActivePartyIndex(cloned);
+        clearBattleTransformations(cloned);
+        // Guaranteed Biome Boss scaled cleanly to current wave progression
+        const enc = generateEncounter(cloned.wave, biome, rng, true, 0, 'boss');
         cloned.encounter = enc;
         cloned.rngState = rng.state;
         cloned.phase = 'battle';
@@ -226,6 +231,8 @@ export const App: React.FC = () => {
       }
       case 'wild':
       default: {
+        ensureValidActivePartyIndex(cloned);
+        clearBattleTransformations(cloned);
         cloned.encounter = generateEncounter(cloned.wave, biome, rng, cloned.lureWavesRemaining > 0);
         cloned.rngState = rng.state;
         cloned.phase = 'battle';
@@ -434,6 +441,14 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleSelectLead = (partyIdx: number) => {
+    if (!activeRun) return;
+    const cloned = structuredClone(activeRun);
+    if (selectLeadPokemon(cloned, partyIdx)) {
+      setActiveRun(cloned);
+    }
+  };
+
   // Pending Move-Learn modal handlers
   const handleReplaceMove = (slotIdx: number) => {
     if (!activeRun || activeRun.pendingMoveLearns.length === 0) return;
@@ -547,6 +562,7 @@ export const App: React.FC = () => {
             <AdventureMapScreen
               run={activeRun}
               onSelectNode={handleSelectMapNode}
+              onSelectLead={handleSelectLead}
               onOpenFusionLab={() => setShowFusionLab(true)}
               onReturnToTitle={() => setScreen('title')}
             />
@@ -594,6 +610,7 @@ export const App: React.FC = () => {
               onClaimLoot={handleClaimLoot}
               onReroll={handleReroll}
               onTransferItem={handleTransferItem}
+              onSelectLead={handleSelectLead}
               onSkipToNextWave={() => handleAdvanceWave()}
             />
           )}

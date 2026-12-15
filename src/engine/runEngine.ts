@@ -103,7 +103,8 @@ export function generateEncounter(
   biome: BiomeDef,
   rng: SeededRng,
   lureActive: boolean,
-  shinyCharmStacks = 0
+  shinyCharmStacks = 0,
+  forceEncounterType?: 'boss' | 'trainer'
 ): ActiveEncounter {
   const biomeWave = ((wave - 1) % 10) + 1;
   const charmMult = 1 + shinyCharmStacks * 0.85;
@@ -112,9 +113,14 @@ export function generateEncounter(
   const wildFormChance = Math.min(0.35, (lureActive ? 0.1 : 0.06) * charmMult);
   const bossFormChance = Math.min(0.45, (lureActive ? 0.22 : 0.14) * charmMult);
 
-  if (biomeWave === 10) {
+  if (forceEncounterType === 'trainer' || forceEncounterType === 'boss' || biomeWave === 10) {
     const blockNum = Math.floor((wave - 1) / 10);
-    const isTrainerWave = wave !== 200 && blockNum % 2 === 0;
+    const isTrainerWave =
+      forceEncounterType === 'trainer'
+        ? true
+        : forceEncounterType === 'boss'
+          ? false
+          : wave !== 200 && blockNum % 2 === 0;
 
     if (isTrainerWave) {
       const level = getEnemyLevelForWave(wave, false);
@@ -258,7 +264,7 @@ export function createNewRun(
     activeEvent: null,
     seenEventIds: [],
     rival: createInitialRival(seed),
-    unlockedTransforms: ['tera', 'mega', 'dynamax', 'z_move'],
+    unlockedTransforms: [],
     transformUsedThisBattle: false,
     dnaSplicers: isAdventure ? 1 : 0,
   };
@@ -617,6 +623,41 @@ export function transferHeldItem(
   return true;
 }
 
+/**
+ * Designate a healthy party member as the lead Pokémon for the next battle.
+ * Rejects out-of-range or fainted Pokémon without altering party membership, HP, or inventory.
+ */
+export function selectLeadPokemon(state: RunState, partyIndex: number): boolean {
+  if (!Number.isInteger(partyIndex) || partyIndex < 0 || partyIndex >= state.party.length) {
+    return false;
+  }
+  const target = state.party[partyIndex];
+  if (!target || target.hp <= 0) {
+    return false;
+  }
+  state.activePartyIndex = partyIndex;
+  state.updatedAt = Date.now();
+  return true;
+}
+
+/**
+ * Ensure activePartyIndex points to a living Pokémon before an encounter begins.
+ * Preserves any valid conscious lead selection; falls back to first conscious member otherwise.
+ */
+export function ensureValidActivePartyIndex(state: RunState): number {
+  if (
+    state.activePartyIndex >= 0 &&
+    state.activePartyIndex < state.party.length &&
+    state.party[state.activePartyIndex] &&
+    state.party[state.activePartyIndex].hp > 0
+  ) {
+    return state.activePartyIndex;
+  }
+  const aliveIdx = state.party.findIndex((p) => p.hp > 0);
+  state.activePartyIndex = aliveIdx !== -1 ? aliveIdx : 0;
+  return state.activePartyIndex;
+}
+
 export function advanceToNextWave(state: RunState): {
   biomeChanged: boolean;
   newBiomeName?: string;
@@ -654,10 +695,7 @@ export function advanceToNextWave(state: RunState): {
   }
 
   // Ensure activePartyIndex points to a living Pokémon
-  if (!state.party[state.activePartyIndex] || state.party[state.activePartyIndex].hp <= 0) {
-    const aliveIdx = state.party.findIndex((p) => p.hp > 0);
-    state.activePartyIndex = aliveIdx !== -1 ? aliveIdx : 0;
-  }
+  ensureValidActivePartyIndex(state);
 
   clearBattleTransformations(state);
   const rng = new SeededRng(state.rngState);

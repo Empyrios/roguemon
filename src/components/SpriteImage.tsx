@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CustomFormId, ShinyTier } from '../types/pokemon';
+import { ActiveTransformation, CustomFormId, ShinyTier } from '../types/pokemon';
 import { getBattleSpriteChain, getCustomShinyStyle, getPartyIconChain } from '../data/sprites';
 import { getSpecies } from '../data/species';
 import { getCustomForm } from '../data/customForms';
@@ -10,6 +10,7 @@ interface SpriteImageProps {
   shiny?: boolean;
   shinyTier?: ShinyTier;
   customFormId?: CustomFormId;
+  activeTransform?: ActiveTransformation;
   className?: string;
   alt?: string;
 }
@@ -20,6 +21,7 @@ export const SpriteImage: React.FC<SpriteImageProps> = ({
   shiny = false,
   shinyTier,
   customFormId,
+  activeTransform,
   className = 'w-24 h-24',
   alt,
 }) => {
@@ -31,32 +33,38 @@ export const SpriteImage: React.FC<SpriteImageProps> = ({
 
   const chain =
     variant === 'icon'
-      ? getPartyIconChain(sp.id, sp.slug, useShinyBase)
-      : getBattleSpriteChain(sp.id, sp.slug, variant, useShinyBase);
+      ? getPartyIconChain(sp.id, sp.slug, useShinyBase, activeTransform)
+      : getBattleSpriteChain(sp.id, sp.slug, variant, useShinyBase, activeTransform);
 
   const allUrls = [chain.primary, ...chain.fallbacks];
   const [urlIndex, setUrlIndex] = useState(0);
 
   useEffect(() => {
     setUrlIndex(0);
-  }, [speciesId, variant, useShinyBase]);
+  }, [speciesId, variant, useShinyBase, activeTransform?.type, activeTransform?.formName, activeTransform?.teraType]);
 
   const currentUrl = allUrls[Math.min(urlIndex, allUrls.length - 1)];
 
   const filters: string[] = [];
   if (shinyStyle && effectiveTier >= 2) {
     filters.push(shinyStyle.filter);
-  } else if (shinyStyle && !form) {
+  } else if (shinyStyle && !form && !activeTransform) {
     filters.push(shinyStyle.filter);
   }
   if (form) {
     filters.push(`${form.spriteFilter} drop-shadow(0 0 8px ${form.auraColor})`);
   }
+  if (activeTransform) {
+    if (activeTransform.spriteFilter) {
+      filters.push(activeTransform.spriteFilter);
+    }
+    filters.push(`drop-shadow(0 0 10px ${activeTransform.auraColor})`);
+  }
 
   return (
     <img
       src={currentUrl}
-      alt={alt ?? (form ? `${form.name} ${sp.name}` : sp.name)}
+      alt={alt ?? (activeTransform ? activeTransform.formName : form ? `${form.name} ${sp.name}` : sp.name)}
       draggable={false}
       style={filters.length > 0 ? { filter: filters.join(' ') } : undefined}
       onError={() => {

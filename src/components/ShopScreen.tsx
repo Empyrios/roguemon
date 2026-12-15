@@ -17,6 +17,7 @@ interface ShopScreenProps {
   onClaimLoot: (optionId: string, targetPartyIndex?: number) => { ok: boolean; message: string };
   onReroll: () => boolean;
   onTransferItem: (fromIdx: number, toIdx: number, itemId: string) => void;
+  onSelectLead: (partyIndex: number) => void;
   onSkipToNextWave: () => void;
 }
 
@@ -27,6 +28,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
   onClaimLoot,
   onReroll,
   onTransferItem,
+  onSelectLead,
   onSkipToNextWave,
 }) => {
   const [selectedPartyIdx, setSelectedPartyIdx] = useState(run.activePartyIndex);
@@ -121,7 +123,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
             <span className="font-pixel text-[10px] text-slate-400 uppercase">
               {transferMode
                 ? `Tap destination Pokémon to transfer ${getItem(transferMode.itemId).name}`
-                : 'Select Target Pokémon (for Heals, Candy & Held Items)'}
+                : 'Select Target Pokémon (Click healthy Pokémon to set Lead)'}
             </span>
             {transferMode && (
               <button
@@ -132,12 +134,13 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
               </button>
             )}
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
             {run.party.map((mon, idx) => {
               const sp = getSpecies(mon.speciesId);
               const form = getCustomForm(mon.customFormId);
               const hpPct = Math.round((mon.hp / Math.max(1, mon.maxHp)) * 100);
               const selected = idx === selectedPartyIdx;
+              const isLead = idx === run.activePartyIndex && mon.hp > 0;
               const isTransferTarget = transferMode && transferMode.fromIdx !== idx;
 
               return (
@@ -153,13 +156,18 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                     }
                     audio.playBlip();
                     setSelectedPartyIdx(idx);
+                    if (mon.hp > 0 && idx !== run.activePartyIndex) {
+                      onSelectLead(idx);
+                    }
                   }}
                   className={`cursor-pointer rounded-lg border-2 p-2 transition ${
                     isTransferTarget
                       ? 'bg-sky-950/70 border-sky-400 animate-pulse'
                       : selected
                         ? 'bg-slate-800 border-amber-400'
-                        : 'bg-slate-900/90 border-slate-700 hover:border-slate-500'
+                        : isLead
+                          ? 'bg-emerald-950/40 border-emerald-400/80 hover:border-emerald-300'
+                          : 'bg-slate-900/90 border-slate-700 hover:border-slate-500'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1">
@@ -169,7 +177,19 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                         <div className="font-pixel text-[10px] text-white truncate">
                           {form ? `${form.name} ${sp.name}` : sp.name}
                         </div>
-                        <div className="text-[9px] text-slate-400">Lv.{mon.level}</div>
+                        <div className="flex items-center gap-1 text-[9px] text-slate-400">
+                          <span>Lv.{mon.level}</span>
+                          {isLead && (
+                            <span className="px-1 py-0.2 rounded-sm bg-emerald-500/20 border border-emerald-400/70 font-pixel text-[7px] text-emerald-300">
+                              LEAD
+                            </span>
+                          )}
+                          {mon.hp <= 0 && (
+                            <span className="px-1 py-0.2 rounded-sm bg-rose-500/20 border border-rose-500/60 font-pixel text-[7px] text-rose-300">
+                              FNT
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </div>
                     <button
