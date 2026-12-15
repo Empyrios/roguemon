@@ -10,6 +10,7 @@ import { audio } from '../services/audio';
 
 interface AdventureMapScreenProps {
   run: RunState;
+  partnerVoteNodeId?: string | null;
   onSelectNode: (node: AdventureMapNode) => void;
   onSelectLead: (partyIndex: number) => void;
   onOpenFusionLab: () => void;
@@ -18,6 +19,7 @@ interface AdventureMapScreenProps {
 
 export const AdventureMapScreen: React.FC<AdventureMapScreenProps> = ({
   run,
+  partnerVoteNodeId,
   onSelectNode,
   onSelectLead,
   onOpenFusionLab,
@@ -179,6 +181,11 @@ export const AdventureMapScreen: React.FC<AdventureMapScreenProps> = ({
                   {isDone && (
                     <span className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-emerald-500 text-slate-950 font-pixel text-[9px] flex items-center justify-center">
                       ✓
+                    </span>
+                  )}
+                  {partnerVoteNodeId === node.id && (
+                    <span className="absolute -top-2 -left-2 px-1 py-0.5 rounded bg-sky-500 text-slate-950 font-pixel text-[7px] border border-sky-200 shadow">
+                      P2
                     </span>
                   )}
                 </button>

@@ -192,29 +192,41 @@ export const StarterDraft: React.FC<StarterDraftProps> = ({
           </div>
         </div>
 
-        {/* Mode Toggle: Adventure (Branching Map) / Classic (200) / Endless */}
-        <div className="flex items-center gap-1 bg-slate-950 p-1 rounded border border-slate-800">
-          {(['adventure', 'classic', 'endless'] as const).map((m) => (
-            <button
-              key={m}
-              onClick={() => {
-                audio.playBlip();
-                setMode(m);
-              }}
-              className={`px-2 py-1.5 rounded font-pixel text-[10px] uppercase ${
-                mode === m
-                  ? m === 'adventure'
-                    ? 'bg-emerald-500 text-slate-950'
-                    : m === 'classic'
-                      ? 'bg-amber-500 text-slate-950'
-                      : 'bg-fuchsia-500 text-slate-950'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              {m === 'adventure' ? 'Adventure Map' : m === 'classic' ? 'Classic' : 'Endless'}
-            </button>
-          ))}
-        </div>
+        {/* Mode Toggle (locked badge when in 2P Co-op / Versus multiplayer session) */}
+        {mode === 'coop' || mode === 'versus' ? (
+          <div
+            className={`px-3 py-1.5 rounded border-2 font-pixel text-[10px] uppercase ${
+              mode === 'coop'
+                ? 'bg-emerald-950/80 border-emerald-400 text-emerald-200'
+                : 'bg-rose-950/80 border-rose-400 text-rose-200'
+            }`}
+          >
+            {mode === 'coop' ? '2P Online Co-op' : '2P Versus Roguelite'}
+          </div>
+        ) : (
+          <div className="flex items-center gap-1 bg-slate-950 p-1 rounded border border-slate-800">
+            {(['adventure', 'classic', 'endless'] as const).map((m) => (
+              <button
+                key={m}
+                onClick={() => {
+                  audio.playBlip();
+                  setMode(m);
+                }}
+                className={`px-2 py-1.5 rounded font-pixel text-[10px] uppercase ${
+                  mode === m
+                    ? m === 'adventure'
+                      ? 'bg-emerald-500 text-slate-950'
+                      : m === 'classic'
+                        ? 'bg-amber-500 text-slate-950'
+                        : 'bg-fuchsia-500 text-slate-950'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {m === 'adventure' ? 'Adventure Map' : m === 'classic' ? 'Classic' : 'Endless'}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Main Split Body */}

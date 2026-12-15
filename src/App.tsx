@@ -11,6 +11,7 @@ import {
   TransformationType,
 } from './types/pokemon';
 import { getMove } from './data/moves';
+import { getSpecies } from './data/species';
 import { BIOMES } from './data/biomes';
 import { evolvePokemon, fullHealPokemon } from './engine/pokemonFactory';
 import { resolveBattleTurn, TurnResolutionResult } from './engine/battleEngine';
@@ -32,6 +33,21 @@ import { resolveEventChoice, selectRandomEvent } from './engine/eventEngine';
 import { fusePartyPokemon, unfusePartyPokemon } from './engine/fusionEngine';
 import { prepareRivalEncounter } from './engine/rivalEngine';
 import { activateTransformation, clearBattleTransformations } from './engine/transformationEngine';
+import {
+  createMultiplayerRoom,
+  joinMultiplayerRoom,
+  MultiplayerMode,
+  MultiplayerRoomState,
+  resolveVersusCheckpointBattle,
+  saveMultiplayerRoom,
+} from './engine/multiplayerEngine';
+import {
+  ConnectionStatus,
+  PvpResultPayload,
+  RoguemonTransport,
+  TradeOfferPayload,
+  TransportPacket,
+} from './services/multiplayerTransport';
 import { SeededRng } from './engine/prng';
 import { getLevelCapForWave } from './engine/stats';
 import {
@@ -54,6 +70,7 @@ import { EventScreen } from './components/EventScreen';
 import { FusionLabModal } from './components/FusionLabModal';
 import { AnimationGalleryModal } from './components/AnimationGalleryModal';
 import { MultiplayerLobbyModal } from './components/MultiplayerLobbyModal';
+import { MultiplayerHud } from './components/MultiplayerHud';
 import { EvolutionModal, MoveLearnModal } from './components/ProgressionModals';
 import { EggGachaModal } from './components/EggGachaModal';
 import { PokedexModal } from './components/PokedexModal';
@@ -78,6 +95,455 @@ export const App: React.FC = () => {
   const [showMultiplayer, setShowMultiplayer] = useState(false);
   const [draftInitialMode, setDraftInitialMode] = useState<RunMode>('adventure');
   const [pendingMpSeed, setPendingMpSeed] = useState<{ seed: number; roomCode: string } | null>(null);
+
+  // Persistent 2P Multiplayer session state (survives Lobby -> Draft -> Run!)
+  const [mpRoom, setMpRoom] = useState<MultiplayerRoomState | null>(null);
+  const [mpRole, setMpRole] = useState<'host' | 'guest'>('host');
+  const [mpConnStatus, setMpConnStatus] = useState<ConnectionStatus>('disconnected');
+  const [mpStatusNote, setMpStatusNote] = useState<string | null>(null);
+  const [mpPendingGuest, setMpPendingGuest] = useState<string | null>(null);
+  const [mpPartnerLastSeen, setMpPartnerLastSeen] = useState<number>(0);
+  const [mpPendingTrade, setMpPendingTrade] = useState<TradeOfferPayload | null>(null);
+  const [mpPvpResult, setMpPvpResult] = useState<PvpResultPayload | null>(null);
+  const [mpPartnerVoteNodeId, setMpPartnerVoteNodeId] = useState<string | null>(null);
+  const [mpToast, setMpToast] = useState<string | null>(null);
+  const mpTransportRef = useRef<RoguemonTransport | null>(null);
+  const mpRoomRef = useRef<MultiplayerRoomState | null>(null);
+  const mpRoleRef = useRef<'host' | 'guest'>('host');
+  const activeRunRef = useRef<RunState | null>(activeRun);
+
+  useEffect(() => {
+    mpRoomRef.current = mpRoom;
+  }, [mpRoom]);
+  useEffect(() => {
+    mpRoleRef.current = mpRole;
+  }, [mpRole]);
+  useEffect(() => {
+    activeRunRef.current = activeRun;
+  }, [activeRun]);
+
+  useEffect(() => {
+    return () => {
+      mpTransportRef.current?.close();
+    };
+  }, []);
+
+  const flashMpToast = (msg: string) => {
+    setMpToast(msg);
+    setTimeout(() => {
+      setMpToast((cur) => (cur === msg ? null : cur));
+    }, 3400);
+  };
+
+  // Broadcast local run state to partner ONLY when actively playing this multiplayer room's run
+  useEffect(() => {
+    const tr = mpTransportRef.current;
+    const room = mpRoomRef.current;
+    if (!tr || !room || screen !== 'run' || !activeRun) return;
+    if (activeRun.multiplayerRoomId && activeRun.multiplayerRoomId !== room.roomCode) return;
+    const myRole = tr.role;
+    const myName = myRole === 'host' ? room.players.host.name : room.players.guest?.name ?? 'Player 2';
+    tr.send({
+      kind: 'PLAYER_STATE',
+      payload: {
+        role: myRole,
+        name: myName,
+        wave: activeRun.wave,
+        phase: activeRun.phase,
+        gold: activeRun.gold,
+        biomeId: activeRun.biomeId,
+        party: activeRun.party,
+        activeIndex: activeRun.activePartyIndex,
+      },
+    });
+    // Also mirror local party into mpRoom so Trade/PvP helpers always have both teams
+    setMpRoom((cur) => {
+      if (!cur) return cur;
+      const next = structuredClone(cur);
+      const slot = myRole === 'host' ? next.players.host : next.players.guest;
+      if (slot) {
+        slot.wave = activeRun.wave;
+        slot.gold = activeRun.gold;
+        slot.party = structuredClone(activeRun.party);
+        slot.activeIndex = activeRun.activePartyIndex;
+      }
+      return next;
+    });
+  }, [screen, activeRun?.wave, activeRun?.phase, activeRun?.gold, activeRun?.updatedAt]);
+
+  const executeLocalTradeSwap = (hostIdx: number, guestIdx: number) => {
+    const room = mpRoomRef.current;
+    const curRun = activeRunRef.current;
+    const tr = mpTransportRef.current;
+    if (!room || !room.players.guest || !curRun || !tr) return;
+    const myRole = tr.role;
+    const partnerParty = myRole === 'host' ? room.players.guest.party : room.players.host.party;
+    const myIdx = myRole === 'host' ? hostIdx : guestIdx;
+    const theirIdx = myRole === 'host' ? guestIdx : hostIdx;
+    const incomingMon = partnerParty[theirIdx];
+    if (!incomingMon || !curRun.party[myIdx]) return;
+
+    const cloned = structuredClone(curRun);
+    cloned.party[myIdx] = structuredClone(incomingMon);
+    cloned.updatedAt = Date.now();
+    setActiveRun(cloned);
+    audio.playLevelUp();
+    const monName = incomingMon.nickname ?? getSpecies(incomingMon.speciesId).name;
+    flashMpToast(`Trade complete! Received ${monName}!`);
+  };
+
+  const handleIncomingMpPacket = (pkt: TransportPacket, myRole: 'host' | 'guest', tr: RoguemonTransport) => {
+    setMpPartnerLastSeen(Date.now());
+
+    switch (pkt.kind) {
+      case 'SNAPSHOT': {
+        setMpRoom(pkt.room);
+        saveMultiplayerRoom(pkt.room);
+        if (pkt.room.players.guest) {
+          setMpPendingGuest(null);
+        }
+        setMpStatusNote(
+          pkt.room.players.guest
+            ? `Connected! ${pkt.room.players.host.name} & ${pkt.room.players.guest.name} are synced!`
+            : `Connected to room ${pkt.room.roomCode}!`
+        );
+        break;
+      }
+      case 'RESYNC_REQUEST': {
+        if (myRole === 'host' && mpRoomRef.current) {
+          tr.send({ kind: 'SNAPSHOT', room: mpRoomRef.current });
+        }
+        const curRun = activeRunRef.current;
+        const curRoom = mpRoomRef.current;
+        if (curRun && curRoom) {
+          const myName = myRole === 'host' ? curRoom.players.host.name : curRoom.players.guest?.name ?? 'Player 2';
+          tr.send({
+            kind: 'PLAYER_STATE',
+            payload: {
+              role: myRole,
+              name: myName,
+              wave: curRun.wave,
+              phase: curRun.phase,
+              gold: curRun.gold,
+              biomeId: curRun.biomeId,
+              party: curRun.party,
+              activeIndex: curRun.activePartyIndex,
+            },
+          });
+        }
+        break;
+      }
+      case 'JOIN_REQUEST': {
+        if (myRole !== 'host') break;
+        const curRoom = mpRoomRef.current;
+        if (curRoom?.players.guest) {
+          // Guest already accepted — re-send snapshot cleanly instead of re-prompting!
+          tr.send({ kind: 'SNAPSHOT', room: curRoom });
+          break;
+        }
+        audio.playLevelUp();
+        setMpPendingGuest(pkt.guestName);
+        setMpStatusNote(`${pkt.guestName} wants to join your room! Click Accept below.`);
+        break;
+      }
+      case 'JOIN_DECLINED': {
+        if (myRole === 'guest') {
+          audio.playCancel();
+          setMpStatusNote(`Host declined your join request: ${pkt.reason}`);
+        }
+        break;
+      }
+      case 'READY_TOGGLE': {
+        if (myRole === 'host') {
+          setMpRoom((cur) => {
+            if (!cur || !cur.players.guest) return cur;
+            const updated = structuredClone(cur);
+            if (pkt.role === 'guest') updated.players.guest!.ready = pkt.ready;
+            updated.version += 1;
+            tr.send({ kind: 'SNAPSHOT', room: updated });
+            return updated;
+          });
+        }
+        break;
+      }
+      case 'LAUNCH_RUN': {
+        audio.playConfirm();
+        setShowMultiplayer(false);
+        setPendingMpSeed({ seed: pkt.sharedSeed, roomCode: pkt.roomCode });
+        setDraftInitialMode(pkt.mode);
+        setScreen('draft');
+        flashMpToast(`Launched 2P ${pkt.mode.toUpperCase()} (Room ${pkt.roomCode})!`);
+        break;
+      }
+      case 'PLAYER_STATE': {
+        const p = pkt.payload;
+        if (p.role === myRole) break; // Never overwrite own slot from a remote packet
+        setMpRoom((cur) => {
+          if (!cur) return cur;
+          const updated = structuredClone(cur);
+          const slot = p.role === 'host' ? updated.players.host : updated.players.guest;
+          if (slot) {
+            slot.wave = p.wave;
+            slot.gold = p.gold;
+            slot.party = p.party;
+            slot.activeIndex = p.activeIndex;
+            slot.connected = true;
+          }
+          return updated;
+        });
+        break;
+      }
+      case 'ROUTE_VOTE': {
+        setMpPartnerVoteNodeId(pkt.nodeId);
+        flashMpToast(`🗺️ Partner chose: ${pkt.nodeLabel}`);
+        break;
+      }
+      case 'TRADE_OFFER': {
+        audio.playLevelUp();
+        setMpPendingTrade(pkt.offer);
+        flashMpToast(`🔄 ${pkt.offer.fromName} sent a Pokémon trade offer!`);
+        break;
+      }
+      case 'TRADE_RESPONSE': {
+        setMpPendingTrade(null);
+        if (pkt.accepted) {
+          executeLocalTradeSwap(pkt.hostPartyIndex, pkt.guestPartyIndex);
+        } else {
+          audio.playCancel();
+          flashMpToast('Partner declined the trade offer.');
+        }
+        break;
+      }
+      case 'PVP_CHALLENGE': {
+        if (myRole === 'host' && mpRoomRef.current) {
+          const { room: nextRoom, winnerRole, log } = resolveVersusCheckpointBattle(
+            mpRoomRef.current,
+            pkt.checkpointWave
+          );
+          const winnerName =
+            winnerRole === 'host' ? nextRoom.players.host.name : nextRoom.players.guest?.name ?? 'Player 2';
+          const loserName =
+            winnerRole === 'host' ? nextRoom.players.guest?.name ?? 'Player 2' : nextRoom.players.host.name;
+          const resultPayload: PvpResultPayload = {
+            checkpointWave: pkt.checkpointWave,
+            winnerRole,
+            winnerName,
+            loserName,
+            log,
+            hostWins: nextRoom.players.host.pvpWins,
+            guestWins: nextRoom.players.guest?.pvpWins ?? 0,
+          };
+          setMpRoom(nextRoom);
+          tr.send({ kind: 'SNAPSHOT', room: nextRoom });
+          tr.send({ kind: 'PVP_RESULT', result: resultPayload });
+          setMpPvpResult(resultPayload);
+          setActiveRun((cur) => {
+            if (!cur) return cur;
+            const cloned = structuredClone(cur);
+            cloned.gold += winnerRole === 'host' ? 350 : 250;
+            cloned.updatedAt = Date.now();
+            return cloned;
+          });
+        }
+        break;
+      }
+      case 'PVP_RESULT': {
+        audio.playVictory();
+        setMpPvpResult(pkt.result);
+        setActiveRun((cur) => {
+          if (!cur) return cur;
+          const cloned = structuredClone(cur);
+          cloned.gold += pkt.result.winnerRole === myRole ? 350 : 250;
+          cloned.updatedAt = Date.now();
+          return cloned;
+        });
+        break;
+      }
+      case 'CHAT_PING': {
+        audio.playBlip();
+        flashMpToast(`💬 ${pkt.fromName}: ${pkt.text}`);
+        break;
+      }
+      case 'HEARTBEAT': {
+        const curRoom = mpRoomRef.current;
+        const partnerSlot = myRole === 'host' ? curRoom?.players.guest : curRoom?.players.host;
+        if (curRoom && activeRunRef.current && partnerSlot && partnerSlot.party.length === 0) {
+          tr.send({ kind: 'RESYNC_REQUEST', role: myRole });
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  };
+
+  const attachMpTransport = (code: string, myRole: 'host' | 'guest', guestDisplayName?: string) => {
+    mpTransportRef.current?.close();
+    const tr = new RoguemonTransport(
+      code,
+      myRole,
+      (pkt) => handleIncomingMpPacket(pkt, myRole, tr),
+      (status, detail) => {
+        setMpConnStatus(status);
+        if (detail) setMpStatusNote(detail);
+      },
+      guestDisplayName
+    );
+    mpTransportRef.current = tr;
+    return tr;
+  };
+
+  const handleCreateMpRoom = (hostName: string, mpMode: MultiplayerMode) => {
+    const newRoom = createMultiplayerRoom(hostName, mpMode);
+    mpRoleRef.current = 'host';
+    mpRoomRef.current = newRoom;
+    setMpRoom(newRoom);
+    setMpRole('host');
+    setMpPendingGuest(null);
+    saveMultiplayerRoom(newRoom);
+    attachMpTransport(newRoom.roomCode, 'host');
+  };
+
+  const handleJoinMpRoom = (code: string, guestName: string) => {
+    mpRoleRef.current = 'guest';
+    mpRoomRef.current = null;
+    setMpRole('guest');
+    setMpRoom(null);
+    setMpPendingGuest(null);
+    attachMpTransport(code, 'guest', guestName);
+  };
+
+  const handleAcceptMpGuest = () => {
+    const cur = mpRoomRef.current;
+    if (!cur || !mpPendingGuest) return;
+    const updated = joinMultiplayerRoom(cur, mpPendingGuest);
+    setMpRoom(updated);
+    setMpPendingGuest(null);
+    saveMultiplayerRoom(updated);
+    mpTransportRef.current?.send({ kind: 'SNAPSHOT', room: updated });
+    // Send a second snapshot shortly after in case Guest subscription just settled
+    setTimeout(() => {
+      if (mpRoomRef.current) {
+        mpTransportRef.current?.send({ kind: 'SNAPSHOT', room: mpRoomRef.current });
+      }
+    }, 450);
+    setMpStatusNote(`${mpPendingGuest} joined the room! You can launch whenever ready.`);
+  };
+
+  const handleDeclineMpGuest = () => {
+    mpTransportRef.current?.send({ kind: 'JOIN_DECLINED', reason: 'Room full or declined by host.' });
+    setMpPendingGuest(null);
+    setMpStatusNote('Declined join request.');
+  };
+
+  const handleToggleMpGuestReady = () => {
+    const cur = mpRoomRef.current;
+    if (!cur || !cur.players.guest) return;
+    const nextReady = !cur.players.guest.ready;
+    // Optimistic local update
+    const opt = structuredClone(cur);
+    opt.players.guest!.ready = nextReady;
+    setMpRoom(opt);
+    mpTransportRef.current?.send({ kind: 'READY_TOGGLE', role: 'guest', ready: nextReady });
+  };
+
+  const handleHostMpLaunch = () => {
+    const cur = mpRoomRef.current;
+    if (!cur) return;
+    const activeRoom = structuredClone(cur);
+    activeRoom.status = 'active';
+    activeRoom.version += 1;
+    setMpRoom(activeRoom);
+    saveMultiplayerRoom(activeRoom);
+    mpTransportRef.current?.send({ kind: 'SNAPSHOT', room: activeRoom });
+    mpTransportRef.current?.send({
+      kind: 'LAUNCH_RUN',
+      mode: activeRoom.mode,
+      sharedSeed: activeRoom.sharedSeed,
+      roomCode: activeRoom.roomCode,
+    });
+    setShowMultiplayer(false);
+    setPendingMpSeed({ seed: activeRoom.sharedSeed, roomCode: activeRoom.roomCode });
+    setDraftInitialMode(activeRoom.mode);
+    setScreen('draft');
+  };
+
+  const handleLeaveMpRoom = () => {
+    mpTransportRef.current?.close();
+    mpTransportRef.current = null;
+    setMpRoom(null);
+    setMpConnStatus('disconnected');
+    setMpStatusNote(null);
+    setMpPendingGuest(null);
+    setMpPendingTrade(null);
+    setMpPvpResult(null);
+    setMpPartnerVoteNodeId(null);
+    saveMultiplayerRoom(null);
+  };
+
+  const handleSendMpPing = (text: string) => {
+    const room = mpRoomRef.current;
+    const tr = mpTransportRef.current;
+    if (!room || !tr) return;
+    const myRole = tr.role;
+    const fromName = myRole === 'host' ? room.players.host.name : room.players.guest?.name ?? 'Player 2';
+    tr.send({ kind: 'CHAT_PING', fromRole: myRole, fromName, text });
+    flashMpToast(`Sent ping: "${text}"`);
+  };
+
+  const handleProposeMpTrade = (myPartyIdx: number, partnerPartyIdx: number) => {
+    const room = mpRoomRef.current;
+    const tr = mpTransportRef.current;
+    if (!room || !tr) return;
+    const myRole = tr.role;
+    const fromName = myRole === 'host' ? room.players.host.name : room.players.guest?.name ?? 'Player 2';
+    const offer: TradeOfferPayload = {
+      offerId: `tr_${Date.now().toString(36)}`,
+      fromRole: myRole,
+      fromName,
+      offerPartyIndex: myPartyIdx,
+      requestPartyIndex: partnerPartyIdx,
+    };
+    tr.send({ kind: 'TRADE_OFFER', offer });
+    flashMpToast(`Sent trade offer to partner!`);
+  };
+
+  const handleRespondMpTrade = (accepted: boolean) => {
+    if (!mpPendingTrade || !mpTransportRef.current) return;
+    const hostIdx =
+      mpPendingTrade.fromRole === 'host'
+        ? mpPendingTrade.offerPartyIndex
+        : mpPendingTrade.requestPartyIndex;
+    const guestIdx =
+      mpPendingTrade.fromRole === 'guest'
+        ? mpPendingTrade.offerPartyIndex
+        : mpPendingTrade.requestPartyIndex;
+
+    mpTransportRef.current.send({
+      kind: 'TRADE_RESPONSE',
+      offerId: mpPendingTrade.offerId,
+      accepted,
+      hostPartyIndex: hostIdx,
+      guestPartyIndex: guestIdx,
+    });
+    setMpPendingTrade(null);
+    if (accepted) {
+      executeLocalTradeSwap(hostIdx, guestIdx);
+    }
+  };
+
+  const handleTriggerMpPvp = () => {
+    const room = mpRoomRef.current;
+    const curRun = activeRunRef.current;
+    if (!room || !mpTransportRef.current || !curRun) return;
+    const wave = curRun.wave;
+    if (mpRoleRef.current === 'host') {
+      handleIncomingMpPacket({ kind: 'PVP_CHALLENGE', fromRole: 'host', checkpointWave: wave }, 'host', mpTransportRef.current);
+    } else {
+      mpTransportRef.current.send({ kind: 'PVP_CHALLENGE', fromRole: 'guest', checkpointWave: wave });
+      flashMpToast('Requested PvP Checkpoint Battle with Host!');
+    }
+  };
 
   // Battle playback & post-turn resolution state
   const [pendingEvents, setPendingEvents] = useState<BattleEvent[]>([]);
@@ -146,6 +612,16 @@ export const App: React.FC = () => {
     }
     const targetNode = map.nodes.find((n) => n.id === node.id);
     if (targetNode) targetNode.visited = true;
+
+    // Broadcast route selection in Co-op multiplayer
+    if (mpTransportRef.current && mpRoomRef.current?.mode === 'coop') {
+      mpTransportRef.current.send({
+        kind: 'ROUTE_VOTE',
+        role: mpRoleRef.current,
+        nodeId: node.id,
+        nodeLabel: node.label,
+      });
+    }
 
     const biome = BIOMES[cloned.biomeId];
     const rng = new SeededRng(cloned.rngState);
@@ -561,6 +1037,7 @@ export const App: React.FC = () => {
           {activeRun.phase === 'map' && activeRun.adventureMap && (
             <AdventureMapScreen
               run={activeRun}
+              partnerVoteNodeId={mpPartnerVoteNodeId}
               onSelectNode={handleSelectMapNode}
               onSelectLead={handleSelectLead}
               onOpenFusionLab={() => setShowFusionLab(true)}
@@ -719,13 +1196,40 @@ export const App: React.FC = () => {
       {showAnimations && <AnimationGalleryModal onClose={() => setShowAnimations(false)} />}
       {showMultiplayer && (
         <MultiplayerLobbyModal
-          onStartMultiplayerRun={(mpMode, sharedSeed, roomCode) => {
-            setShowMultiplayer(false);
-            setPendingMpSeed({ seed: sharedSeed, roomCode });
-            setDraftInitialMode(mpMode);
-            setScreen('draft');
-          }}
+          room={mpRoom}
+          role={mpRole}
+          connStatus={mpConnStatus}
+          statusNote={mpStatusNote}
+          pendingJoinGuest={mpPendingGuest}
+          onCreateRoom={handleCreateMpRoom}
+          onJoinRoom={handleJoinMpRoom}
+          onAcceptGuest={handleAcceptMpGuest}
+          onDeclineGuest={handleDeclineMpGuest}
+          onToggleGuestReady={handleToggleMpGuestReady}
+          onHostLaunch={handleHostMpLaunch}
+          onLeaveRoom={handleLeaveMpRoom}
           onClose={() => setShowMultiplayer(false)}
+        />
+      )}
+
+      {/* Persistent Live 2P Multiplayer HUD & Partner Hub (active during Draft & Run!) */}
+      {mpRoom && screen !== 'title' && (
+        <MultiplayerHud
+          room={mpRoom}
+          role={mpRole}
+          connStatus={mpConnStatus}
+          partnerOnline={mpPartnerLastSeen > 0 && Date.now() - mpPartnerLastSeen < 15000}
+          myParty={activeRun?.party ?? []}
+          myWave={activeRun?.wave ?? 1}
+          pendingTrade={mpPendingTrade}
+          pvpResult={mpPvpResult}
+          toast={mpToast}
+          onSendPing={handleSendMpPing}
+          onProposeTrade={handleProposeMpTrade}
+          onRespondTrade={handleRespondMpTrade}
+          onTriggerPvpCheckpoint={handleTriggerMpPvp}
+          onDismissPvpResult={() => setMpPvpResult(null)}
+          onLeaveRoom={handleLeaveMpRoom}
         />
       )}
       {showFusionLab && activeRun && (
