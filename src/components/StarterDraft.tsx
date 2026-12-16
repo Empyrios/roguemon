@@ -1,6 +1,19 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowLeft, Sparkles, Search, Plus, Trash2, Zap, ShieldCheck, Play } from 'lucide-react';
-import { Gender, MetaSave, RunMode, ShinyTier } from '../types/pokemon';
+import {
+  ChallengeModifierId,
+  DifficultyId,
+  Gender,
+  MetaSave,
+  RunConfigOptions,
+  RunMode,
+  ShinyTier,
+} from '../types/pokemon';
+import {
+  CHALLENGE_MODIFIERS,
+  DIFFICULTY_DEFS,
+  getDailyChallengeInfo,
+} from '../data/metaProgression';
 import { STARTER_SPECIES, getSpecies } from '../data/species';
 import { getAbility } from '../data/abilities';
 import { NATURES } from '../data/natures';
@@ -19,7 +32,7 @@ interface StarterDraftProps {
   meta: MetaSave;
   initialMode?: RunMode;
   onUpdateMeta: (meta: MetaSave) => void;
-  onStartRun: (selections: StarterDraftSelection[], mode: RunMode) => void;
+  onStartRun: (selections: StarterDraftSelection[], mode: RunMode, runConfig?: RunConfigOptions) => void;
   onBack: () => void;
 }
 
@@ -34,6 +47,16 @@ export const StarterDraft: React.FC<StarterDraftProps> = ({
   onBack,
 }) => {
   const [mode, setMode] = useState<RunMode>(initialMode === 'adventure' ? 'classic' : initialMode);
+  const [difficulty, setDifficulty] = useState<DifficultyId>('standard');
+  const [ascensionLevel, setAscensionLevel] = useState<number>(0);
+  const [modifiers, setModifiers] = useState<ChallengeModifierId[]>([]);
+  const [corruptedWorld, setCorruptedWorld] = useState(false);
+  const [dailyChallenge, setDailyChallenge] = useState(false);
+  const [randomizeWilds, setRandomizeWilds] = useState(false);
+  const [showRunOptions, setShowRunOptions] = useState(false);
+  const dailyInfo = useMemo(() => getDailyChallengeInfo(), []);
+  const maxAsc = meta.maxAscensionUnlocked ?? 0;
+  const canCorrupt = meta.classicClears >= 1;
   const [query, setQuery] = useState('');
   const [genFilter, setGenFilter] = useState<number>(0); // 0 = All Gens
   const [showLocked, setShowLocked] = useState(false);
@@ -204,28 +227,142 @@ export const StarterDraft: React.FC<StarterDraftProps> = ({
             {mode === 'coop' ? '2P Online Co-op' : '2P Versus Roguelite'}
           </div>
         ) : (
-          <div className="flex items-center gap-1 bg-slate-950 p-1 rounded border border-slate-800">
-            {(['classic', 'endless'] as const).map((m) => (
-              <button
-                key={m}
-                onClick={() => {
-                  audio.playBlip();
-                  setMode(m);
-                }}
-                className={`px-2.5 py-1.5 rounded font-pixel text-[10px] uppercase ${
-                  mode === m
-                    ? m === 'classic'
-                      ? 'bg-amber-500 text-slate-950'
-                      : 'bg-fuchsia-500 text-slate-950'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                {m === 'classic' ? 'Classic · 200W Map' : 'Endless · ∞ Map'}
-              </button>
-            ))}
+          <div className="flex items-center gap-1.5 flex-wrap justify-end">
+            <button
+              type="button"
+              onClick={() => {
+                audio.playBlip();
+                setShowRunOptions((v) => !v);
+              }}
+              className={`px-2 py-1.5 rounded border font-pixel text-[9px] uppercase ${
+                showRunOptions || difficulty !== 'standard' || ascensionLevel > 0 || modifiers.length > 0 || dailyChallenge || randomizeWilds || corruptedWorld
+                  ? 'bg-indigo-600/80 border-indigo-300 text-white'
+                  : 'bg-slate-900 border-slate-700 text-slate-300'
+              }`}
+            >
+              Options {dailyChallenge ? '· DAILY' : difficulty !== 'standard' ? `· ${difficulty}` : ''}
+            </button>
+            <div className="flex items-center gap-1 bg-slate-950 p-1 rounded border border-slate-800">
+              {(['classic', 'endless'] as const).map((m) => (
+                <button
+                  key={m}
+                  onClick={() => {
+                    audio.playBlip();
+                    setMode(m);
+                  }}
+                  className={`px-2.5 py-1.5 rounded font-pixel text-[10px] uppercase ${
+                    mode === m
+                      ? m === 'classic'
+                        ? 'bg-amber-500 text-slate-950'
+                        : 'bg-fuchsia-500 text-slate-950'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {m === 'classic' ? 'Classic · 200W Map' : 'Endless · ∞ Map'}
+                </button>
+              ))}
+            </div>
           </div>
         )}
       </div>
+
+      {/* Collapsible Run Modifiers Bar (Difficulty, Ascension, Daily, Challenge Mods, Randomiser, Corrupted World) */}
+      {showRunOptions && (
+        <div className="px-3 py-2.5 bg-slate-950 border-b border-indigo-500/40 space-y-2 shrink-0 text-[10px]">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-pixel text-slate-400 uppercase">Difficulty:</span>
+            {(['story', 'standard', 'veteran', 'master'] as const).map((d) => (
+              <button
+                key={d}
+                type="button"
+                onClick={() => setDifficulty(d)}
+                className={`px-2 py-1 rounded border font-pixel uppercase ${
+                  difficulty === d
+                    ? 'bg-amber-500 text-slate-950 border-amber-200'
+                    : 'bg-slate-900 text-slate-300 border-slate-700'
+                }`}
+              >
+                {DIFFICULTY_DEFS[d].name}
+              </button>
+            ))}
+            {maxAsc > 0 && (
+              <label className="inline-flex items-center gap-1.5 font-pixel text-rose-300 ml-2">
+                <span>Ascension:</span>
+                <select
+                  value={ascensionLevel}
+                  onChange={(e) => setAscensionLevel(Number(e.target.value))}
+                  className="bg-slate-900 border border-rose-500/60 rounded px-1.5 py-0.5 text-white"
+                >
+                  {Array.from({ length: maxAsc + 1 }).map((_, idx) => (
+                    <option key={idx} value={idx}>
+                      A{idx}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setDailyChallenge((v) => !v)}
+              className={`px-2 py-1 rounded border font-pixel ${
+                dailyChallenge
+                  ? 'bg-cyan-500 text-slate-950 border-cyan-200'
+                  : 'bg-slate-900 text-cyan-300 border-cyan-700/60'
+              }`}
+            >
+              📅 {dailyInfo.title}
+            </button>
+            <button
+              type="button"
+              onClick={() => setRandomizeWilds((v) => !v)}
+              className={`px-2 py-1 rounded border font-pixel ${
+                randomizeWilds
+                  ? 'bg-emerald-500 text-slate-950 border-emerald-200'
+                  : 'bg-slate-900 text-emerald-300 border-emerald-700/60'
+              }`}
+            >
+              🎲 Randomiser Wilds
+            </button>
+            <button
+              type="button"
+              disabled={!canCorrupt}
+              onClick={() => setCorruptedWorld((v) => !v)}
+              title={canCorrupt ? '2x Shiny/Form odds, +18% enemy threat, 2x Meta Shards' : 'Clear Classic once to unlock Corrupted Worlds'}
+              className={`px-2 py-1 rounded border font-pixel disabled:opacity-40 ${
+                corruptedWorld
+                  ? 'bg-fuchsia-500 text-slate-950 border-fuchsia-200'
+                  : 'bg-slate-900 text-fuchsia-300 border-fuchsia-700/60'
+              }`}
+            >
+              🕳️ Corrupted World {!canCorrupt ? '(Locked)' : ''}
+            </button>
+            {CHALLENGE_MODIFIERS.map((cm) => {
+              const active = modifiers.includes(cm.id);
+              return (
+                <button
+                  key={cm.id}
+                  type="button"
+                  title={cm.description}
+                  onClick={() =>
+                    setModifiers((prev) =>
+                      prev.includes(cm.id) ? prev.filter((x) => x !== cm.id) : [...prev, cm.id]
+                    )
+                  }
+                  className={`px-2 py-1 rounded border font-pixel ${
+                    active
+                      ? 'bg-rose-500 text-white border-rose-200'
+                      : 'bg-slate-900 text-slate-300 border-slate-700'
+                  }`}
+                >
+                  {cm.icon} {cm.name}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Main Split Body */}
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
@@ -516,7 +653,17 @@ export const StarterDraft: React.FC<StarterDraftProps> = ({
           disabled={team.length === 0}
           onClick={() => {
             audio.playConfirm();
-            onStartRun(team, mode);
+            const mergedMods = dailyChallenge && !modifiers.includes(dailyInfo.modifier)
+              ? [...modifiers, dailyInfo.modifier]
+              : modifiers;
+            onStartRun(team, mode, {
+              difficulty,
+              ascensionLevel,
+              modifiers: mergedMods,
+              corruptedWorld,
+              dailyDateKey: dailyChallenge ? dailyInfo.dateKey : undefined,
+              randomizer: randomizeWilds ? { wilds: true } : undefined,
+            });
           }}
           className="pixel-btn shrink-0 flex items-center gap-2 bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 disabled:opacity-40 text-slate-950 font-pixel text-xs sm:text-sm rounded-lg px-4 border-2 border-emerald-200"
         >

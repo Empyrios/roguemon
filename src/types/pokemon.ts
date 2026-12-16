@@ -320,6 +320,52 @@ export interface LootOption {
 export type RunMode = 'classic' | 'endless' | 'adventure' | 'coop' | 'versus';
 export type ProgressionMode = 'classic' | 'endless';
 export type PlayerMode = 'solo' | 'coop' | 'versus';
+export type DifficultyId = 'story' | 'standard' | 'veteran' | 'master';
+export type ChallengeModifierId = 'glass_cannon' | 'no_shop_heal' | 'nuzlocke' | 'monotype' | 'boss_gauntlet';
+
+export interface RunConfigOptions {
+  difficulty?: DifficultyId;
+  ascensionLevel?: number;
+  modifiers?: ChallengeModifierId[];
+  corruptedWorld?: boolean;
+  dailyDateKey?: string;
+  randomizer?: {
+    wilds?: boolean;
+    abilities?: boolean;
+  };
+}
+
+export interface AchievementUnlock {
+  id: string;
+  unlockedAt: number;
+}
+
+export interface SpeciesMasteryEntry {
+  speciesId: number;
+  xp: number;
+  rank: number; // 0..5
+  wins: number;
+}
+
+export interface RunHistoryEntry {
+  runId: string;
+  outcome: 'victory' | 'defeat';
+  endedAt: number;
+  durationMs: number;
+  progressionMode: ProgressionMode;
+  playerMode: PlayerMode;
+  waveReached: number;
+  biomeId: BiomeId;
+  seed: number;
+  pokemonCaught: number;
+  goldFinal: number;
+  difficulty: DifficultyId;
+  ascensionLevel: number;
+  corruptedWorld: boolean;
+  dailyDateKey?: string;
+  modifiers: ChallengeModifierId[];
+  partySpeciesIds: number[];
+}
 
 export interface RelicStack {
   relicId: string;
@@ -537,6 +583,18 @@ export interface RunState {
   hallOfFameRecorded?: boolean;
   switchCountThisBattle?: number;
   participantsThisBattle?: string[];
+  // v1.3.0 Meta & Replayability options
+  runConfig?: RunConfigOptions;
+  metaBonuses?: {
+    offenseMult: number;
+    defenseMult: number;
+    bossMult: number;
+    expMult: number;
+    goldMult: number;
+    catchMult: number;
+    shinyMult: number;
+    shardMult: number;
+  };
 }
 
 export type EggTier = 'common' | 'rare' | 'epic' | 'legendary' | 'manaphy';
@@ -575,12 +633,20 @@ export interface MetaSave {
   totalRuns: number;
   totalCaught: number;
   hallOfFame?: HallOfFameEntry[];
+  // v1.3.0 Permanent Meta-Progression, Achievements, Mastery, Ascension & Run History
+  metaShards?: number;
+  skillTree?: Record<string, number>;
+  achievements?: Record<string, AchievementUnlock>;
+  speciesMastery?: Record<number, SpeciesMasteryEntry>;
+  runHistory?: RunHistoryEntry[];
+  maxAscensionUnlocked?: number;
+  dailyCompletions?: string[];
   settings: {
     muted: boolean;
     volume: number;
     lowHpBeep: boolean;
     haptics: boolean;
-    battleSpeed: 1 | 2 | 4;
+    battleSpeed: 1 | 2 | 3 | 4;
     reducedMotion?: boolean;
     skipAnimations?: boolean;
   };

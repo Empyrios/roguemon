@@ -715,17 +715,28 @@ function executeSingleAttack(
     const res = calculateDamage(attacker, defender, move, rng, powerScale);
     lastEffectiveness = res.effectiveness;
 
-    // Apply Team Cohesion & Team Relic modifiers (HYP-160 & HYP-202)
+    // Apply Team Cohesion, Team Relics, Meta Skill Tree & Challenge Modifiers (HYP-160, HYP-202, HYP-116, HYP-188)
     if (res.damage > 0) {
       const synergy = getTeamSynergySummary(state);
+      const metaB = state.metaBonuses;
+      const mods = state.runConfig?.modifiers ?? [];
+      const glassMult = mods.includes('glass_cannon') ? 1.35 : 1.0;
       if (attackerSide === 'player') {
-        let mult = synergy.offenseMultiplier;
+        let mult = synergy.offenseMultiplier * (metaB?.offenseMult ?? 1) * glassMult;
         if (defender.isBoss || state.encounter.type === 'trainer') {
-          mult *= synergy.bossDamageMultiplier;
+          mult *= synergy.bossDamageMultiplier * (metaB?.bossMult ?? 1);
+        }
+        if (mods.includes('monotype')) {
+          const leadTypes = getEffectiveTypes(state.party[0]);
+          const sharesType = leadTypes.some((t) =>
+            state.party.every((p) => getEffectiveTypes(p).includes(t))
+          );
+          if (sharesType) mult *= 1.15;
         }
         res.damage = Math.max(1, Math.round(res.damage * mult));
       } else {
-        res.damage = Math.max(1, Math.round(res.damage * synergy.damageTakenMultiplier));
+        const defMult = synergy.damageTakenMultiplier * (metaB?.defenseMult ?? 1) * glassMult;
+        res.damage = Math.max(1, Math.round(res.damage * defMult));
       }
     }
 
@@ -1049,7 +1060,14 @@ function awardExpOnEnemyFaint(
     const luckyMult = 1 + luckyStacks * 0.4;
     const gain = Math.max(
       1,
-      Math.floor(baseExpYield * (isActive ? 1.0 : inactiveShareRatio) * luckyMult * synergy.expMultiplier * participantBonus)
+      Math.floor(
+        baseExpYield *
+          (isActive ? 1.0 : inactiveShareRatio) *
+          luckyMult *
+          synergy.expMultiplier *
+          (state.metaBonuses?.expMult ?? 1) *
+          participantBonus
+      )
     );
 
     mon.exp += gain;
@@ -1295,7 +1313,15 @@ export function resolveBattleTurn(state: RunState, action: BattleAction): TurnRe
     const hpFactor = (3 * enemy.maxHp - 2 * enemy.hp) / (3 * enemy.maxHp);
     const catchScore = Math.min(
       255,
-      Math.max(1, hpFactor * sp.catchRate * ballMult * statusBonus * synergy.catchRateMultiplier)
+      Math.max(
+        1,
+        hpFactor *
+          sp.catchRate *
+          ballMult *
+          statusBonus *
+          synergy.catchRateMultiplier *
+          (state.metaBonuses?.catchMult ?? 1)
+      )
     );
     const caught = ballMult >= 255 || rng.chance(Math.min(0.98, Math.pow(catchScore / 255, 0.72)));
 
@@ -1550,7 +1576,8 @@ function finalizeTurn(
         (baseGold + state.wave * 24) *
           (1 + greedStacks * 0.4 + midasStacks * 0.35) *
           formGoldMult *
-          synergy.goldMultiplier
+          synergy.goldMultiplier *
+          (state.metaBonuses?.goldMult ?? 1)
       );
       state.gold += goldEarned;
       applyPostBattleRelics(state);

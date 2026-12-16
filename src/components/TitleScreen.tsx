@@ -33,6 +33,7 @@ interface TitleScreenProps {
   onOpenMultiplayer: () => void;
   onOpenAnimations: () => void;
   onOpenHallOfFame: () => void;
+  onOpenMetaTree: () => void;
   onOpenPrivacy: () => void;
   onToggleMute: () => void;
   onToggleHaptics: () => void;
@@ -52,6 +53,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onOpenMultiplayer,
   onOpenAnimations,
   onOpenHallOfFame,
+  onOpenMetaTree,
   onOpenPrivacy,
   onToggleMute,
   onToggleHaptics,
@@ -313,17 +315,28 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             <button
               onClick={() => {
                 audio.unlock();
                 audio.playConfirm();
                 onOpenMultiplayer();
               }}
-              className="pixel-btn flex items-center justify-center gap-2 bg-slate-900/90 hover:bg-slate-800 border-2 border-sky-400/70 rounded-lg p-2.5 text-sky-200 font-pixel text-[10px]"
+              className="pixel-btn flex items-center justify-center gap-1.5 bg-slate-900/90 hover:bg-slate-800 border-2 border-sky-400/70 rounded-lg p-2 text-sky-200 font-pixel text-[10px]"
             >
-              <Users className="w-4 h-4 text-sky-400" />
-              CO-OP & VERSUS (2P)
+              <Users className="w-4 h-4 text-sky-400 shrink-0" />
+              2P CO-OP
+            </button>
+            <button
+              onClick={() => {
+                audio.unlock();
+                audio.playConfirm();
+                onOpenMetaTree();
+              }}
+              className="pixel-btn flex items-center justify-center gap-1.5 bg-slate-900/90 hover:bg-slate-800 border-2 border-cyan-400/70 rounded-lg p-2 text-cyan-200 font-pixel text-[10px]"
+            >
+              <Sparkles className="w-4 h-4 text-cyan-400 shrink-0" />
+              SKILLS ({meta.metaShards ?? 0}💎)
             </button>
             <button
               onClick={() => {
@@ -331,10 +344,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 audio.playConfirm();
                 onOpenHallOfFame();
               }}
-              className="pixel-btn flex items-center justify-center gap-2 bg-slate-900/90 hover:bg-slate-800 border-2 border-amber-400/70 rounded-lg p-2.5 text-amber-200 font-pixel text-[10px]"
+              className="pixel-btn flex items-center justify-center gap-1.5 bg-slate-900/90 hover:bg-slate-800 border-2 border-amber-400/70 rounded-lg p-2 text-amber-200 font-pixel text-[10px]"
             >
-              <Trophy className="w-4 h-4 text-amber-400" />
-              HALL OF FAME ({(meta.hallOfFame ?? []).length})
+              <Trophy className="w-4 h-4 text-amber-400 shrink-0" />
+              HALL ({(meta.hallOfFame ?? []).length})
             </button>
             <button
               onClick={() => {
@@ -342,10 +355,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 audio.playConfirm();
                 onOpenAnimations();
               }}
-              className="pixel-btn flex items-center justify-center gap-2 bg-slate-900/90 hover:bg-slate-800 border-2 border-violet-400/70 rounded-lg p-2.5 text-violet-200 font-pixel text-[10px]"
+              className="pixel-btn flex items-center justify-center gap-1.5 bg-slate-900/90 hover:bg-slate-800 border-2 border-violet-400/70 rounded-lg p-2 text-violet-200 font-pixel text-[10px]"
             >
-              <Film className="w-4 h-4 text-violet-400" />
-              ANIMATIONS
+              <Film className="w-4 h-4 text-violet-400 shrink-0" />
+              ANIMS
             </button>
           </div>
 
