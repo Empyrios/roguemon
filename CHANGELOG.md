@@ -1,5 +1,24 @@
 # Roguemon Changelog
 
+## [1.8.1] — 2026-12-16
+### v1.8.0 Audit Reconciliation, Full UI/Engine Wiring & Verification (`HYP-127`, `HYP-164`, `HYP-192`, `HYP-199`, `HYP-203`, `HYP-208`, `HYP-210`–`216`, `HYP-218`, `HYP-225`, `HYP-227`–`228`, `HYP-238`–`239`)
+- **Live Rules & Interaction Inspector (`HYP-192`)**: Wired `explainPokemonInteractionsStructured` into `InspectModal.tsx` with live active/inactive conditional ability states, item stack counts/caps, set synergies, form passives, and enemy-spoiler protection.
+- **Party Presets in Starter Draft (`HYP-199`)**: Wired named Save / Load / Delete preset controls into `StarterDraft.tsx` with `validatePartyPresetForDraft` (enforcing starter unlocks, point budgets, duplicates, partner picks, and malformed data safety).
+- **Boss Rush 3-Act Map Mode (`HYP-227`)**: Added selectable `Boss Rush · 3-Act` mode wired to `generateBossRushMap`, restricted 35% recovery between acts, and Act 3 victory rewards while preserving Classic/Endless saves.
+- **Divine Shrine of Arceus & Ancient Guardians (`HYP-164`, `HYP-212`)**: Added late-game gated (`minWave: 30`) Divine Shrine encounter for catchable Ancient Arceus (`#493`), `ancient_guardian_shrine`, and 3 functional Forgotten Abilities (`primordial_echo`, `fossil_carapace`, `temporal_drift`) with tactical trade-offs.
+- **Exceptional Individuals, Awakening, Bond Surge & Inherited Traits (`HYP-213`–`216`, `HYP-218`)**: Wired seeded Alpha/Perfect/Ancient encounters, once-only within-run Awakened Passives, per-individual Run Bond (`bond_surge`), and permanently unlockable/equippable Inherited Traits.
+- **Branching Custom Evolutions (`HYP-203`)**: Added biome/item/battle-mastery branching choices & preview UI in `EvolutionModal` with item consumption and custom-form evolution paths.
+- **Move Customisation Forge (`HYP-208`)**: Expanded to all 4 upgrade types (`pp_boost`, `multi_strike`, `siphon_heal`, `spread_arc`), wired into `ShopScreen.tsx`, `arcane_move_forge` event, and `battleEngine.ts`.
+- **Isolated Echo Arena, Strongest Rematch & Local Curated Trials (`HYP-210`, `HYP-211`, `HYP-207`)**: Wired Echo Arena & Strongest Historical Rematch into `HallOfFameModal.tsx` on isolated `arenaRun` state (never mutating active runs or Hall of Fame), plus 3 versioned local Curated Echo Challenges with engine-enforced restrictions.
+- **Joint Co-op Shared Budget, Asymmetric Roles & Transport Hardening (`HYP-225`, `HYP-228`, `HYP-130`)**: Wired real-time 16-pt shared Co-op starter draft (`COOP_DRAFT_SYNC`), Vanguard/Tactician role assignment (`ASYMMETRIC_ROLE_ASSIGN`), Versus independent Guest RNG stream, `VERSUS_ELIMINATED` notice, and `worker-src 'self' blob:` CSP fix in `index.html`.
+- **Animation & Security/Asset Audits (`HYP-238`, `HYP-239`, `HYP-245`, `HYP-276`)**: Published `docs/ANIMATION_COVERAGE_MATRIX.md` (161/161 moves + 10 sequence states), `docs/ASSET_AND_DEPENDENCY_AUDIT.md`, and the 46-check security/engineering matrix in `docs/SECURITY_AND_PRIVACY.md`.
+
+### Outstanding Review Tickets & Deferred Scope (Not Closed in v1.8.1)
+- **`HYP-207` (In Review)**: Local versioned Curated Echo Challenges are complete and verified; online community-published Echo teams remain deferred to `HYP-209` / `HYP-166`.
+- **`HYP-130` (In Review)**: 2P Co-op end-to-end sync, Joint Shared Budget, Asymmetric Roles, Versus independent RNG, and safe PvP checkpoint snapshots are verified; full 2-client Stage 199/200 Versus Final Championship playtest, owner elimination/tie policy confirmation, and private authenticated rooms (`HYP-240`) remain open.
+- **`HYP-245` (In Review — Release Blocker)**: Full asset/dependency audit completed (0 prod npm vulnerabilities; 4 dev-only `vitest` advisories); external Pokémon sprites/data are flagged as Restricted IP and `public/backgrounds/*.jpg` as Unknown provenance before any public commercial distribution.
+- **`HYP-276` (In Review — Release Gate)**: 46-check security/engineering matrix completed; public-release gates remain open pending `HYP-240`, `HYP-245`, and deferred backend/account features (`HYP-253` accounts/auth, `HYP-251` cloud saves, `HYP-166`/`HYP-209` community services).
+
 ## [1.8.0] — 2026-12-16
 ### Inspector QoL, Party Presets, Boss Rush & Backend Reference Architecture (HYP-191..192, 195, 199..201, 225, 227..228, 237, 239, 264)
 - **Stat & Interaction Breakdown (`HYP-191`, `HYP-192`, `HYP-201`)**: Added `explainPokemonInteractions` covering Nature, Ability, Passive, Custom Form Passive, Held Items, and Item Set Synergies.
