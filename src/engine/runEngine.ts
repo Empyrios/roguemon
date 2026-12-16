@@ -9,6 +9,7 @@ import {
   PlayerMode,
   PokemonInstance,
   ProgressionMode,
+  RunConfigOptions,
   RunMode,
   RunState,
   ShinyTier,
@@ -16,7 +17,8 @@ import {
 import { getBiomeForWave, BIOMES } from '../data/biomes';
 import { getItem, ITEM_LIST, RARITY_META } from '../data/items';
 import { addRunRelic, getRelicCount, MAX_RELIC_SLOTS, RELIC_LIST, RELICS } from '../data/relics';
-import { getSpecies } from '../data/species';
+import { getRunDifficultyEnemyMult } from '../data/metaProgression';
+import { getSpecies, SPECIES_LIST } from '../data/species';
 import { getMove } from '../data/moves';
 import { getAbility } from '../data/abilities';
 import { NATURES } from '../data/natures';
@@ -115,23 +117,33 @@ export function isClassicProgression(state: Pick<RunState, 'mode' | 'progression
  * Apply progressive late-game threat scaling (Wave 60+ Classic and Wave 201+ Endless — HYP-162).
  * Early game (Waves 1-59) is untouched so early progression remains fair.
  */
-function applyLateGameThreatScaling(mon: PokemonInstance, wave: number, isBossOrAce: boolean): void {
-  if (wave < 60) return;
-  const ivFloor = Math.min(31, 16 + Math.floor((wave - 60) / 8));
-  mon.ivs = {
-    hp: Math.max(mon.ivs.hp, ivFloor),
-    atk: Math.max(mon.ivs.atk, ivFloor),
-    def: Math.max(mon.ivs.def, ivFloor),
-    spa: Math.max(mon.ivs.spa, ivFloor),
-    spd: Math.max(mon.ivs.spd, ivFloor),
-    spe: Math.max(mon.ivs.spe, ivFloor),
-  };
+function applyLateGameThreatScaling(
+  mon: PokemonInstance,
+  wave: number,
+  isBossOrAce: boolean,
+  runConfig?: RunConfigOptions
+): void {
+  const diffMult = getRunDifficultyEnemyMult(runConfig);
+  if (wave >= 60) {
+    const ivFloor = Math.min(31, 16 + Math.floor((wave - 60) / 8));
+    mon.ivs = {
+      hp: Math.max(mon.ivs.hp, ivFloor),
+      atk: Math.max(mon.ivs.atk, ivFloor),
+      def: Math.max(mon.ivs.def, ivFloor),
+      spa: Math.max(mon.ivs.spa, ivFloor),
+      spd: Math.max(mon.ivs.spd, ivFloor),
+      spe: Math.max(mon.ivs.spe, ivFloor),
+    };
+  }
 
+  let totalMult = diffMult;
   if (wave >= 100) {
-    // Gentle Classic late-game scaling (1.0..1.16) and steeper Endless scaling beyond Wave 200
     const classicBoost = Math.min(0.16, ((wave - 100) / 100) * 0.16);
     const endlessBoost = wave > 200 ? Math.min(0.65, ((wave - 200) / 150) * 0.35) : 0;
-    const totalMult = 1 + classicBoost + endlessBoost + (isBossOrAce ? 0.05 : 0);
+    totalMult *= 1 + classicBoost + endlessBoost + (isBossOrAce ? 0.05 : 0);
+  }
+
+  if (Math.abs(totalMult - 1) > 0.01) {
     mon.statMultipliers = {
       ...(mon.statMultipliers ?? {}),
       atk: (mon.statMultipliers?.atk ?? 1) * totalMult,
@@ -141,8 +153,10 @@ function applyLateGameThreatScaling(mon: PokemonInstance, wave: number, isBossOr
       spe: (mon.statMultipliers?.spe ?? 1) * (1 + (totalMult - 1) * 0.6),
     };
   }
-  recalculatePokemonStats(mon);
-  mon.hp = mon.maxHp;
+  if (wave >= 60 || Math.abs(totalMult - 1) > 0.01) {
+    recalculatePokemonStats(mon);
+    mon.hp = mon.maxHp;
+  }
 }
 
 /**
@@ -207,28 +221,39 @@ export function generateEncounter(
   shinyCharmStacks = 0,
   forceEncounterType?: 'boss' | 'trainer',
   echoTeamSnapshot?: ChampionPokemonSnapshot[],
-  echoSourceLabel?: string
+  echoSourceLabel?: string,
+  runConfig?: RunConfigOptions
 ): ActiveEncounter {
   // Wave 200 Echo Champion Finale (HYP-168) when a prior completed champion snapshot is pinned
   if (wave === 200 && echoTeamSnapshot && echoTeamSnapshot.length > 0) {
     return createEchoFinaleEncounter(echoTeamSnapshot, wave, rng, echoSourceLabel);
   }
 
-  const biomeWave = ((wave - 1) % 10) + 1;
-  const charmMult = 1 + shinyCharmStacks * 0.85;
-  const shinyChance = Math.min(0.28, (lureActive ? 1 / 42 : 1 / 96) * charmMult);
-  // Custom Variant Forms spawn randomly with lower chances (~6% wild, ~14% boss, boosted by Lure & Shiny Charm)
-  const wildFormChance = Math.min(0.35, (lureActive ? 0.1 : 0.06) * charmMult);
-  const bossFormChance = Math.min(0.45, (lureActive ? 0.22 : 0.14) * charmMult);
+  // Endless Milestone Apex Boss every 50 waves beyond 200 (HYP-234)
+  const isEndlessMilestone = wave > 200 && wave % 50 === 0;
+  const corruptedMult = runConfig?.corruptedWorld ? 2.0 : 1.0;
+  const extraBossShields =
+    (runConfig?.modifiers?.includes('boss_gauntlet') ? 1 : 0) +
+    ((runConfig?.ascensionLevel ?? 0) >= 1 ? 1 : 0) +
+    (isEndlessMilestone ? 1 : 0);
 
-  if (forceEncounterType === 'trainer' || forceEncounterType === 'boss' || biomeWave === 10) {
+  const biomeWave = ((wave - 1) % 10) + 1;
+  const charmMult = (1 + shinyCharmStacks * 0.85) * corruptedMult;
+  const shinyChance = Math.min(0.35, (lureActive ? 1 / 42 : 1 / 96) * charmMult);
+  // Custom Variant Forms spawn randomly with lower chances (~6% wild, ~14% boss, boosted by Lure, Shiny Charm & Corrupted World)
+  const wildFormChance = Math.min(0.45, (lureActive ? 0.1 : 0.06) * charmMult);
+  const bossFormChance = Math.min(0.6, (lureActive ? 0.22 : 0.14) * charmMult);
+
+  if (isEndlessMilestone || forceEncounterType === 'trainer' || forceEncounterType === 'boss' || biomeWave === 10) {
     const blockNum = Math.floor((wave - 1) / 10);
     const isTrainerWave =
-      forceEncounterType === 'trainer'
-        ? true
-        : forceEncounterType === 'boss'
-          ? false
-          : wave !== 200 && blockNum % 2 === 0;
+      isEndlessMilestone
+        ? false
+        : forceEncounterType === 'trainer'
+          ? true
+          : forceEncounterType === 'boss'
+            ? false
+            : wave !== 200 && blockNum % 2 === 0;
 
     if (isTrainerWave) {
       const level = getEnemyLevelForWave(wave, false);
@@ -239,8 +264,8 @@ export function generateEncounter(
         const spId = teamIds[i % teamIds.length];
         const isAce = i === count - 1;
         const monLevel = isAce ? level + 1 : Math.max(4, level - 1);
-        const aceForm = isAce && rng.chance(0.18) ? rollRandomCustomForm(rng).id : undefined;
-        const sTier = rollShinyTier(rng, 1 / 256);
+        const aceForm = isAce && rng.chance(0.18 * corruptedMult) ? rollRandomCustomForm(rng).id : undefined;
+        const sTier = rollShinyTier(rng, 1 / 256 * corruptedMult);
         const mon = createPokemonInstance({
           speciesId: spId,
           level: monLevel,
@@ -249,7 +274,7 @@ export function generateEncounter(
           shinyTier: sTier,
           customFormId: aceForm,
         });
-        applyLateGameThreatScaling(mon, wave, isAce);
+        applyLateGameThreatScaling(mon, wave, isAce, runConfig);
         equipEnemyHeldItems(mon, wave, isAce ? 'elite' : 'trainer', rng);
         enemies.push(mon);
       }
@@ -263,12 +288,19 @@ export function generateEncounter(
         turnCount: 0,
       };
     } else {
-      // Biome Boss with multi-segment shields (wave-balanced!)
+      // Biome Boss or Endless Milestone Apex Boss with multi-segment shields
       const balancedBossPool = filterPoolByWaveBalance(biome.bossPool, wave, true);
-      const bossSpeciesId = wave === 200 ? 384 : rng.pick(balancedBossPool);
+      const milestoneLegends = [150, 249, 250, 384, 483, 484, 487, 643, 644, 716, 717, 888, 889];
+      const bossSpeciesId =
+        wave === 200
+          ? 384
+          : isEndlessMilestone
+            ? rng.pick(milestoneLegends)
+            : rng.pick(balancedBossPool);
       const bossLevel = getEnemyLevelForWave(wave, true);
-      const shields = wave >= 100 ? 4 : wave >= 40 ? 3 : 2;
-      const bossFormId = rng.chance(bossFormChance) ? rollRandomCustomForm(rng).id : undefined;
+      const shields = (wave >= 100 ? 4 : wave >= 40 ? 3 : 2) + extraBossShields;
+      const bossFormId =
+        isEndlessMilestone || rng.chance(bossFormChance) ? rollRandomCustomForm(rng).id : undefined;
       const sTier = rollShinyTier(rng, shinyChance * 1.5);
       const boss = createPokemonInstance({
         speciesId: bossSpeciesId,
@@ -280,7 +312,10 @@ export function generateEncounter(
         isBoss: true,
         bossShields: shields,
       });
-      applyLateGameThreatScaling(boss, wave, true);
+      if (isEndlessMilestone) {
+        boss.nickname = `Apex ${getSpecies(bossSpeciesId).name}`;
+      }
+      applyLateGameThreatScaling(boss, wave, true, runConfig);
       equipEnemyHeldItems(boss, wave, 'boss', rng);
       return {
         type: 'boss',
@@ -292,8 +327,12 @@ export function generateEncounter(
     }
   }
 
-  // Standard wild wave (1..9) — strictly wave-balanced by evolution stage & BST!
-  const rawPool = lureActive && rng.chance(0.22) ? biome.bossPool : biome.wildPool;
+  // Standard wild wave (1..9) — supports Configurable Randomiser (HYP-232) or wave-balanced biome pool
+  const rawPool = runConfig?.randomizer?.wilds
+    ? SPECIES_LIST.map((s) => s.id)
+    : lureActive && rng.chance(0.22)
+      ? biome.bossPool
+      : biome.wildPool;
   const balancedWildPool = filterPoolByWaveBalance(rawPool, wave, false);
   const wildSpeciesId = rng.pick(balancedWildPool);
   const wildLevel = getEnemyLevelForWave(wave, false);
@@ -307,7 +346,7 @@ export function generateEncounter(
     shinyTier: sTier,
     customFormId: wildFormId,
   });
-  applyLateGameThreatScaling(wild, wave, false);
+  applyLateGameThreatScaling(wild, wave, false, runConfig);
   equipEnemyHeldItems(wild, wave, 'wild', rng);
 
   return {
@@ -330,9 +369,16 @@ export function createNewRun(
     echoTeamSnapshot?: ChampionPokemonSnapshot[];
     echoSourceHallId?: string;
     echoSourceLabel?: string;
+    runConfig?: RunConfigOptions;
+    metaBonuses?: RunState['metaBonuses'];
+    startGoldBonus?: number;
+    starterIvFloor?: number;
+    bonusGreatBalls?: number;
+    bonusUltraBalls?: number;
   }
 ): RunState {
   const rng = new SeededRng(seed);
+  const ivVal = Math.min(31, Math.max(24, options?.starterIvFloor ?? 24));
   const party: PokemonInstance[] = starters.map((s) =>
     createPokemonInstance({
       speciesId: s.speciesId,
@@ -344,7 +390,7 @@ export function createNewRun(
       abilityId: s.abilityId,
       gender: s.gender,
       passiveUnlocked: s.passiveUnlocked,
-      ivs: { hp: 24, atk: 24, def: 24, spa: 24, spd: 24, spe: 24 },
+      ivs: { hp: ivVal, atk: ivVal, def: ivVal, spa: ivVal, spd: ivVal, spe: ivVal },
     })
   );
 
@@ -355,7 +401,7 @@ export function createNewRun(
     (mode === 'coop' ? 'coop' : mode === 'versus' ? 'versus' : 'solo');
 
   const { biome, biomeWave } = getBiomeForWave(1);
-  const encounter = generateEncounter(1, biome, rng, false);
+  const encounter = generateEncounter(1, biome, rng, false, 0, undefined, undefined, undefined, options?.runConfig);
 
   // HYP-204: ALL run modes (Classic, Endless, Solo, Co-op, Versus) unify around the Adventure Map!
   return {
@@ -369,14 +415,15 @@ export function createNewRun(
     biomeId: biome.id,
     biomeWave,
     levelCap: getLevelCapForWave(1),
-    gold: 250,
+    gold: 250 + (options?.startGoldBonus ?? 0),
     rerollCount: 0,
     party,
     activePartyIndex: 0,
     bag: {
       poke_ball: 5,
-      great_ball: 1,
+      great_ball: 1 + (options?.bonusGreatBalls ?? 0),
       quick_ball: 1,
+      ...(options?.bonusUltraBalls ? { ultra_ball: options.bonusUltraBalls } : {}),
     },
     xItemStages: {},
     encounter,
@@ -405,6 +452,8 @@ export function createNewRun(
     hallOfFameRecorded: false,
     switchCountThisBattle: 0,
     participantsThisBattle: [],
+    runConfig: options?.runConfig,
+    metaBonuses: options?.metaBonuses,
   };
 }
 
@@ -650,6 +699,9 @@ export function buyShopItem(
   }
 
   if (item.category === 'healing') {
+    if (state.runConfig?.modifiers?.includes('no_shop_heal')) {
+      return { ok: false, message: 'No Mart Potions modifier is active!' };
+    }
     if (mon.hp <= 0) return { ok: false, message: `${getSpecies(mon.speciesId).name} has fainted! Use a Revive.` };
     if (mon.hp >= mon.maxHp) return { ok: false, message: `HP is already full!` };
     const heal = item.healPercent ? mon.maxHp : (item.healAmount ?? 25);
@@ -922,7 +974,8 @@ export function advanceToNextWave(state: RunState): {
     shinyCharmStacks,
     undefined,
     state.echoTeamSnapshot,
-    state.echoSourceLabel
+    state.echoSourceLabel,
+    state.runConfig
   );
   state.rngState = rng.state;
   // Ensure every run has an Adventure Map (migrates legacy non-map saves seamlessly — HYP-204)

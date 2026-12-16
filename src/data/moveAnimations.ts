@@ -263,14 +263,14 @@ export function getMoveAnimation(moveId: string): MoveAnimationDef {
  */
 export function getEffectiveMoveAnimMs(
   moveId: string,
-  battleSpeed: 1 | 2 | 4 = 1,
+  battleSpeed: 1 | 2 | 3 | 4 = 1,
   reducedMotion = false,
   skipAnimations = false
 ): number {
   if (skipAnimations) return 90;
   const def = getMoveAnimation(moveId);
   if (reducedMotion) return Math.max(140, Math.round(def.durationMs * 0.35));
-  const speedDiv = battleSpeed === 4 ? 2.4 : battleSpeed === 2 ? 1.5 : 1;
+  const speedDiv = battleSpeed === 4 ? 2.4 : battleSpeed === 3 ? 1.9 : battleSpeed === 2 ? 1.5 : 1;
   return Math.max(180, Math.round(def.durationMs / speedDiv));
 }
 

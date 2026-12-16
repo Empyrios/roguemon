@@ -1,5 +1,13 @@
 # Roguemon Changelog
 
+## [1.3.0] — 2026-12-16
+### Meta-Progression & Replayability Wave (HYP-116, HYP-185..190, HYP-197, HYP-229, HYP-232, HYP-234, HYP-235)
+- **Permanent Player Skill Tree (`HYP-116`)**: 12 upgradeable skill nodes across Offense, Tactics, and Fortune branches funded by wave-earned Meta Shards, with in-game `MetaProgressionModal`.
+- **Configurable Difficulty & Ascension Ladder (`HYP-185`, `HYP-229`)**: 4 difficulty presets (Relaxed, Standard, Veteran, Master) plus unlockable Ascension Levels A0–A10.
+- **Daily Seeded Adventures, Challenge Modifiers, Randomiser & Corrupted Worlds (`HYP-186`, `HYP-188`, `HYP-232`, `HYP-235`)**: Deterministic daily seed & modifier, 5 stackable challenge modifiers, wild encounter randomiser, and post-clear Corrupted Worlds (2x Shiny/Form odds & Meta Shards).
+- **Achievements, Species Mastery & Detailed Run History (`HYP-187`, `HYP-189`, `HYP-190`)**: 14 auto-evaluated achievements with shard/voucher rewards, per-species Mastery XP & Ranks, and 50-run history log.
+- **Endless Milestone Bosses & 4-Tier Battle Speed (`HYP-234`, `HYP-197`)**: Apex Legendary Milestone Bosses every 50 waves past Wave 200 and `1x / 2x / 3x / 4x` adjustable battle playback speed.
+
 ## [1.2.0] — 2026-12-16
 ### Security, Privacy & QA Release Hardening (HYP-241..247, HYP-276..279)
 - **Strict Save & Untrusted Input Validation (`HYP-277`)**: Added `src/services/saveValidator.ts` with 2 MB JSON size caps, recursive prototype-pollution stripping (`__proto__`/`constructor`/`prototype`), species/item/stat/currency clamping, and display-text sanitization across `storage.ts` and `multiplayerTransport.ts`.

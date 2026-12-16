@@ -22,7 +22,8 @@ export const MoveAnimationLayer: React.FC<MoveAnimationLayerProps> = ({
   if (!active) return null;
 
   const def: MoveAnimationDef = getMoveAnimation(active.moveId);
-  const effectiveSpeed: 1 | 2 | 4 = speedMultiplier === 4 ? 4 : speedMultiplier === 2 ? 2 : 1;
+  const effectiveSpeed: 1 | 2 | 3 | 4 =
+    speedMultiplier === 4 ? 4 : speedMultiplier === 3 ? 3 : speedMultiplier === 2 ? 2 : 1;
   const dur = getEffectiveMoveAnimMs(active.moveId, effectiveSpeed, reducedMotion, false) / 1000;
   const fromPlayer = active.side === 'player';
 

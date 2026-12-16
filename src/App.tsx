@@ -5,6 +5,7 @@ import {
   BattleAction,
   BattleEvent,
   MetaSave,
+  RunConfigOptions,
   RunMode,
   RunState,
   SaveBundle,
@@ -85,7 +86,16 @@ import { MultiplayerLobbyModal } from './components/MultiplayerLobbyModal';
 import { MultiplayerHud } from './components/MultiplayerHud';
 import { CoopBattleScreen } from './components/CoopBattleScreen';
 import { EvolutionModal, MoveLearnModal, PartyReplacementModal } from './components/ProgressionModals';
+import {
+  awardSpeciesMastery,
+  evaluateAchievements,
+  getDailyChallengeInfo,
+  getMetaSkillBonuses,
+  MAX_ASCENSION_LEVEL,
+  recordRunHistory,
+} from './data/metaProgression';
 import { HallOfFameModal } from './components/HallOfFameModal';
+import { MetaProgressionModal } from './components/MetaProgressionModal';
 import { PrivacyAndTrustModal } from './components/PrivacyAndTrustModal';
 import { EggGachaModal } from './components/EggGachaModal';
 import { PokedexModal } from './components/PokedexModal';
@@ -109,6 +119,7 @@ export const App: React.FC = () => {
   const [showAnimations, setShowAnimations] = useState(false);
   const [showMultiplayer, setShowMultiplayer] = useState(false);
   const [showHallOfFame, setShowHallOfFame] = useState(false);
+  const [showMetaTree, setShowMetaTree] = useState(false);
   const [showPrivacy, setShowPrivacy] = useState(false);
   const [draftInitialMode, setDraftInitialMode] = useState<RunMode>('classic');
   const [pendingMpSeed, setPendingMpSeed] = useState<{
@@ -867,13 +878,18 @@ export const App: React.FC = () => {
     setMeta((prev) => ({ ...prev, settings: { ...prev.settings, ...patch } }));
   };
 
-  const handleStartNewRun = (selections: StarterDraftSelection[], mode: RunMode) => {
+  const handleStartNewRun = (selections: StarterDraftSelection[], mode: RunMode, runConfig?: RunConfigOptions) => {
     const playerMode =
       mode === 'coop' ? 'coop' : mode === 'versus' ? 'versus' : pendingMpSeed ? 'coop' : 'solo';
     const progressionMode =
       pendingMpSeed?.coopSubMode ?? (mode === 'endless' ? 'endless' : 'classic');
     const latestEcho = getLatestEchoHallEntry(meta, playerMode);
-    const newRun = createNewRun(selections, mode, pendingMpSeed?.seed, {
+    const skillBonuses = getMetaSkillBonuses(meta);
+    const seed = runConfig?.dailyDateKey
+      ? getDailyChallengeInfo().seed
+      : pendingMpSeed?.seed;
+
+    const newRun = createNewRun(selections, mode, seed, {
       progressionMode,
       playerMode,
       echoTeamSnapshot: latestEcho?.team,
@@ -881,6 +897,21 @@ export const App: React.FC = () => {
       echoSourceLabel: latestEcho
         ? `Echo (${new Date(latestEcho.completedAt).toLocaleDateString()})`
         : undefined,
+      runConfig,
+      metaBonuses: {
+        offenseMult: skillBonuses.offenseMult,
+        defenseMult: skillBonuses.defenseMult,
+        bossMult: skillBonuses.bossMult,
+        expMult: skillBonuses.expMult,
+        goldMult: skillBonuses.goldMult,
+        catchMult: skillBonuses.catchMult,
+        shinyMult: skillBonuses.shinyMult,
+        shardMult: skillBonuses.shardMult,
+      },
+      startGoldBonus: skillBonuses.startGoldBonus,
+      starterIvFloor: skillBonuses.starterIvFloor,
+      bonusGreatBalls: skillBonuses.bonusGreatBalls,
+      bonusUltraBalls: skillBonuses.bonusUltraBalls,
     });
     if (pendingMpSeed) {
       newRun.multiplayerRoomId = pendingMpSeed.roomCode;
@@ -1124,19 +1155,42 @@ export const App: React.FC = () => {
         if (!classicRun && cloned.wave > next.highestWaveEndless) {
           next.highestWaveEndless = cloned.wave;
         }
-        // Bonus Egg Voucher every 10th wave (Boss / Gym Leader)
+        // Bonus Egg Voucher every 10th wave (Boss / Gym Leader) & Endless 50-wave Milestones
         if (cloned.biomeWave === 10) {
           next.vouchers += 1;
         }
+        if (!classicRun && cloned.wave > 200 && cloned.wave % 50 === 0) {
+          next.vouchers += 3;
+        }
+        // Wave-based Meta Shards for Skill Tree (HYP-116) + Species Mastery (HYP-190)
+        const baseShards = cloned.biomeWave === 10 ? 12 : 3;
+        const corruptMult = cloned.runConfig?.corruptedWorld ? 2 : 1;
+        const shardGain = Math.max(1, Math.round(baseShards * (cloned.metaBonuses?.shardMult ?? 1) * corruptMult));
+        next.metaShards = (next.metaShards ?? 0) + shardGain;
+        next = awardSpeciesMastery(
+          next,
+          cloned.party.filter((p) => p.hp > 0).map((p) => p.speciesId),
+          cloned.biomeWave === 10 ? 25 : 10
+        );
+
         if (classicRun && cloned.wave >= 200) {
           next.classicClears += 1;
           next.vouchers += 5;
+          const clearedAsc = cloned.runConfig?.ascensionLevel ?? 0;
+          if (clearedAsc >= (next.maxAscensionUnlocked ?? 0) && clearedAsc < MAX_ASCENSION_LEVEL) {
+            next.maxAscensionUnlocked = clearedAsc + 1;
+          }
+          if (cloned.runConfig?.dailyDateKey && !(next.dailyCompletions ?? []).includes(cloned.runConfig.dailyDateKey)) {
+            next.dailyCompletions = [...(next.dailyCompletions ?? []), cloned.runConfig.dailyDateKey];
+          }
+          next = recordRunHistory(next, cloned, 'victory');
           next = recordHallOfFameEntry(next, cloned, {
             partnerName: partnerSlot?.name,
             partnerParty: partnerSlot?.party,
             defeatedEcho: Boolean(cloned.echoTeamSnapshot?.length),
           });
         }
+        next = evaluateAchievements(next, cloned).meta;
         const eggTick = tickEggIncubators(next);
         if (eggTick.hatched.length > 0) {
           setHatchedNotices(eggTick.hatched);
@@ -1173,6 +1227,7 @@ export const App: React.FC = () => {
       const cloned = structuredClone(activeRun);
       cloned.phase = 'gameover';
       setActiveRun(cloned);
+      setMeta((prev) => evaluateAchievements(recordRunHistory(prev, cloned, 'defeat'), cloned).meta);
       return;
     }
 
@@ -1388,6 +1443,7 @@ export const App: React.FC = () => {
           onOpenMultiplayer={() => setShowMultiplayer(true)}
           onOpenAnimations={() => setShowAnimations(true)}
           onOpenHallOfFame={() => setShowHallOfFame(true)}
+          onOpenMetaTree={() => setShowMetaTree(true)}
           onOpenPrivacy={() => setShowPrivacy(true)}
           onToggleMute={() => updateSettings({ muted: !meta.settings.muted })}
           onToggleHaptics={() => updateSettings({ haptics: !meta.settings.haptics })}
@@ -1457,7 +1513,13 @@ export const App: React.FC = () => {
               onToggleSpeed={() =>
                 updateSettings({
                   battleSpeed:
-                    meta.settings.battleSpeed === 1 ? 2 : meta.settings.battleSpeed === 2 ? 4 : 1,
+                    meta.settings.battleSpeed === 1
+                      ? 2
+                      : meta.settings.battleSpeed === 2
+                        ? 3
+                        : meta.settings.battleSpeed === 3
+                          ? 4
+                          : 1,
                 })
               }
               onOpenBackup={() => setShowBackup(true)}
@@ -1622,6 +1684,9 @@ export const App: React.FC = () => {
       {showGuide && <GuideModal onClose={() => setShowGuide(false)} />}
       {showAnimations && <AnimationGalleryModal onClose={() => setShowAnimations(false)} />}
       {showHallOfFame && <HallOfFameModal meta={meta} onClose={() => setShowHallOfFame(false)} />}
+      {showMetaTree && (
+        <MetaProgressionModal meta={meta} onUpdateMeta={setMeta} onClose={() => setShowMetaTree(false)} />
+      )}
       {showPrivacy && (
         <PrivacyAndTrustModal
           meta={meta}

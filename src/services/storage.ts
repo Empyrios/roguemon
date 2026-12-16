@@ -128,6 +128,13 @@ export function createDefaultMetaSave(): MetaSave {
     totalRuns: 0,
     totalCaught: INITIAL_UNLOCKED_STARTERS.length,
     hallOfFame: [],
+    metaShards: 30, // Starter Meta Shards so new players can explore the Skill Tree
+    skillTree: {},
+    achievements: {},
+    speciesMastery: {},
+    runHistory: [],
+    maxAscensionUnlocked: 0,
+    dailyCompletions: [],
     settings: {
       muted: false,
       volume: 0.45,
@@ -166,6 +173,13 @@ export function loadMetaSave(): MetaSave {
       ...parsed,
       starters: mergedStarters,
       hallOfFame: Array.isArray(parsed.hallOfFame) ? parsed.hallOfFame : [],
+      metaShards: typeof parsed.metaShards === 'number' ? parsed.metaShards : defaults.metaShards,
+      skillTree: parsed.skillTree && typeof parsed.skillTree === 'object' ? parsed.skillTree : {},
+      achievements: parsed.achievements && typeof parsed.achievements === 'object' ? parsed.achievements : {},
+      speciesMastery: parsed.speciesMastery && typeof parsed.speciesMastery === 'object' ? parsed.speciesMastery : {},
+      runHistory: Array.isArray(parsed.runHistory) ? parsed.runHistory : [],
+      maxAscensionUnlocked: typeof parsed.maxAscensionUnlocked === 'number' ? parsed.maxAscensionUnlocked : 0,
+      dailyCompletions: Array.isArray(parsed.dailyCompletions) ? parsed.dailyCompletions : [],
       settings: { ...defaults.settings, ...(parsed.settings ?? {}) },
     };
   } catch {
