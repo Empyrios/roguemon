@@ -14,6 +14,7 @@ export type CoopTurnAction =
   | { type: 'MOVE'; moveIndex: number; targetEnemyIndex: number }
   | { type: 'SWITCH'; partyIndex: number }
   | { type: 'BALL'; ballId: string; targetEnemyIndex: number }
+  | { type: 'RESCUE' }
   | { type: 'PASS' };
 
 export type CoopBattleFormat = '2v2_wild' | '2v1_raid_boss' | '2v2_twin_boss' | '2v2_trainer';
@@ -41,6 +42,11 @@ export interface CoopBattleState {
   goldEarned?: number;
   caughtByHost?: PokemonInstance[];
   caughtByGuest?: PokemonInstance[];
+  // v1.5.0 Co-op Expansion: Combo Strikes, Bonds & Coordinated Objectives
+  comboCount?: number;
+  objectiveLabel?: string;
+  objectiveCompleted?: boolean;
+  partnerBondLevel?: number;
 }
 
 export interface MultiplayerPlayerState {
@@ -74,6 +80,8 @@ export interface MultiplayerRoomState {
     guest: MultiplayerPlayerState | null;
   };
   coopEnemies: PokemonInstance[];
+  partnerBondXp?: number;
+  partnerBondLevel?: number;
   updatedAt: number;
 }
 
@@ -299,7 +307,72 @@ export function createCoopEncounter(params: {
     activeEnemyIndices,
     log: [`${label} started! Both trainers sent out their leads!`],
     outcome: null,
+    comboCount: 0,
+    objectiveLabel:
+      format === '2v1_raid_boss' || format === '2v2_twin_boss'
+        ? 'Co-op Objective: Land a Dual Combo Strike on the Boss (+250G Bonus!)'
+        : 'Co-op Objective: Coordinate a Combo Strike on the same target (+250G Bonus!)',
+    objectiveCompleted: false,
+    partnerBondLevel: 1,
   };
+}
+
+/**
+ * Share Gold between Host and Guest in Co-op (HYP-184).
+ */
+export function shareGoldWithPartner(
+  room: MultiplayerRoomState,
+  fromRole: 'host' | 'guest',
+  amount: number
+): { ok: boolean; room: MultiplayerRoomState; message: string } {
+  const cleanAmt = Math.floor(amount);
+  if (!room.players.guest || cleanAmt <= 0) return { ok: false, room, message: 'Invalid transfer.' };
+  const sender = fromRole === 'host' ? room.players.host : room.players.guest;
+  if (sender.gold < cleanAmt) return { ok: false, room, message: 'Not enough Gold to share!' };
+
+  const next = structuredClone(room);
+  const nextSender = fromRole === 'host' ? next.players.host : next.players.guest!;
+  const nextReceiver = fromRole === 'host' ? next.players.guest! : next.players.host;
+  nextSender.gold -= cleanAmt;
+  nextReceiver.gold += cleanAmt;
+  next.partnerBondXp = (next.partnerBondXp ?? 0) + 15;
+  next.partnerBondLevel = Math.min(5, 1 + Math.floor(next.partnerBondXp / 100));
+  next.version += 1;
+  next.updatedAt = Date.now();
+  return { ok: true, room: next, message: `Shared ${cleanAmt}G with ${nextReceiver.name}!` };
+}
+
+/**
+ * Emergency Co-op Pokémon Lending (HYP-230): lend a healthy reserve Pokémon to a partner.
+ */
+export function lendEmergencyPokemon(
+  room: MultiplayerRoomState,
+  lenderRole: 'host' | 'guest',
+  lenderPartyIdx: number
+): { ok: boolean; room: MultiplayerRoomState; message: string } {
+  if (!room.players.guest) return { ok: false, room, message: 'No partner connected.' };
+  const lender = lenderRole === 'host' ? room.players.host : room.players.guest;
+  const receiver = lenderRole === 'host' ? room.players.guest : room.players.host;
+  if (lender.party.filter((p) => p.hp > 0).length <= 1) {
+    return { ok: false, room, message: 'Must keep at least 1 conscious Pokémon!' };
+  }
+  if (receiver.party.length >= 6) {
+    return { ok: false, room, message: `${receiver.name}'s party is already full (6/6)!` };
+  }
+  const mon = lender.party[lenderPartyIdx];
+  if (!mon || mon.hp <= 0) return { ok: false, room, message: 'Select a healthy Pokémon to lend.' };
+
+  const next = structuredClone(room);
+  const nextLender = lenderRole === 'host' ? next.players.host : next.players.guest!;
+  const nextReceiver = lenderRole === 'host' ? next.players.guest! : next.players.host;
+  const [lent] = nextLender.party.splice(lenderPartyIdx, 1);
+  nextReceiver.party.push(lent);
+  if (nextLender.activeIndex >= nextLender.party.length) nextLender.activeIndex = 0;
+  next.partnerBondXp = (next.partnerBondXp ?? 0) + 30;
+  next.partnerBondLevel = Math.min(5, 1 + Math.floor(next.partnerBondXp / 100));
+  next.version += 1;
+  next.updatedAt = Date.now();
+  return { ok: true, room: next, message: `Lent ${getDisplayName(lent)} to ${nextReceiver.name}!` };
 }
 
 /**
@@ -329,6 +402,28 @@ export function resolveCoopBattleTurn(
   };
   applySwitch('host', hostAction);
   applySwitch('guest', guestAction);
+
+  // 1b. Handle Co-op Partner Rescue (HYP-180): revive downed partner's lead at 40% HP!
+  const applyRescue = (role: 'host' | 'guest', action: CoopTurnAction) => {
+    if (action.type !== 'RESCUE') return;
+    const partnerParty = role === 'host' ? next.guestParty : next.hostParty;
+    const rescuerName = role === 'host' ? next.hostName : next.guestName;
+    const partnerName = role === 'host' ? next.guestName : next.hostName;
+    if (partnerParty.some((p) => p.hp > 0)) {
+      log.push(`${rescuerName} checked on ${partnerName}, who still has conscious Pokémon!`);
+      return;
+    }
+    const target = partnerParty[0];
+    if (target) {
+      target.hp = Math.max(1, Math.floor(target.maxHp * 0.4));
+      target.status = null;
+      if (role === 'host') next.guestActiveIndex = 0;
+      else next.hostActiveIndex = 0;
+      log.push(`💖 ${rescuerName} rescued ${partnerName}! ${getDisplayName(target)} rejoined at 40% HP!`);
+    }
+  };
+  applyRescue('host', hostAction);
+  applyRescue('guest', guestAction);
 
   // 2. Handle Pokéball throws
   const applyBall = (role: 'host' | 'guest', action: CoopTurnAction) => {
@@ -431,7 +526,20 @@ export function resolveCoopBattleTurn(
     return getEffectiveSpeed(b.mon) - getEffectiveSpeed(a.mon);
   });
 
-  // 4. Resolve each action in speed order
+  // Detect Co-op Combination Attack (HYP-181 & HYP-224): both players targeting the same enemy with moves!
+  const isComboStrike =
+    hostAction.type === 'MOVE' &&
+    guestAction.type === 'MOVE' &&
+    hostAction.targetEnemyIndex === guestAction.targetEnemyIndex &&
+    Boolean(hostMon && hostMon.hp > 0 && guestMon && guestMon.hp > 0);
+  const comboDamageMult = isComboStrike
+    ? 1.18 + Math.max(0, (next.partnerBondLevel ?? 1) - 1) * 0.04
+    : 1.0;
+  if (isComboStrike) {
+    next.comboCount = (next.comboCount ?? 0) + 1;
+    next.objectiveCompleted = true;
+    log.push(`⚡ CO-OP COMBO STRIKE! ${next.hostName} & ${next.guestName} synchronized their assault (+${Math.round((comboDamageMult - 1) * 100)}% DMG)!`);
+  }
   for (const act of actors) {
     if (act.mon.hp <= 0) continue;
     const moveSlot = act.mon.moves[act.moveIdx] ?? act.mon.moves[0];
@@ -463,6 +571,18 @@ export function resolveCoopBattleTurn(
         const heal = Math.max(1, Math.floor(act.mon.maxHp * moveDef.healRatio));
         act.mon.hp = Math.min(act.mon.maxHp, act.mon.hp + heal);
         log.push(`${act.ownerLabel}'s ${getDisplayName(act.mon)} used ${moveDef.name} (+${heal} HP)!`);
+        // Co-op Support Build Synergy (HYP-183): healing moves also share 20% restoration with partner's active Pokémon!
+        if (act.side === 'host' || act.side === 'guest') {
+          const allyMon =
+            act.side === 'host'
+              ? next.guestParty[next.guestActiveIndex]
+              : next.hostParty[next.hostActiveIndex];
+          if (allyMon && allyMon.hp > 0 && allyMon.hp < allyMon.maxHp) {
+            const allyHeal = Math.max(1, Math.floor(allyMon.maxHp * 0.2));
+            allyMon.hp = Math.min(allyMon.maxHp, allyMon.hp + allyHeal);
+            log.push(`💚 Support Aura restored +${allyHeal} HP to partner's ${getDisplayName(allyMon)}!`);
+          }
+        }
       } else {
         log.push(`${act.ownerLabel}'s ${getDisplayName(act.mon)} used ${moveDef.name}!`);
       }
@@ -498,7 +618,10 @@ export function resolveCoopBattleTurn(
         break;
       }
 
-      let dmg = res.damage;
+      let dmg = Math.max(
+        1,
+        Math.round(res.damage * (act.side !== 'enemy' ? comboDamageMult : 1.0))
+      );
       if (target.isBoss && target.bossShields && target.bossShields > 0 && target.bossMaxShields) {
         const segSize = Math.max(1, Math.floor(target.maxHp / (target.bossMaxShields + 1)));
         const nextGateHp = segSize * target.bossShields;
@@ -592,7 +715,8 @@ export function resolveCoopBattleTurn(
         : next.format === '2v2_trainer'
           ? 240
           : 120;
-    const goldEarned = baseGold + next.wave * 26;
+    const objectiveBonus = next.objectiveCompleted ? 250 : 0;
+    const goldEarned = baseGold + next.wave * 26 + objectiveBonus;
     next.outcome = 'victory';
     next.goldEarned = goldEarned;
 
