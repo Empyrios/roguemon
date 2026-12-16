@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ActiveTransformation, CustomFormId, ShinyTier } from '../types/pokemon';
+import { ActiveTransformation, CustomFormId, FusionData, ShinyTier } from '../types/pokemon';
 import {
   getBattleSpriteChain,
   getCustomShinyStyle,
@@ -16,6 +16,7 @@ interface SpriteImageProps {
   shinyTier?: ShinyTier;
   customFormId?: CustomFormId;
   activeTransform?: ActiveTransformation;
+  fusion?: FusionData;
   reducedMotion?: boolean;
   className?: string;
   alt?: string;
@@ -28,6 +29,7 @@ export const SpriteImage: React.FC<SpriteImageProps> = ({
   shinyTier,
   customFormId,
   activeTransform,
+  fusion,
   reducedMotion = false,
   className = 'w-24 h-24',
   alt,
@@ -96,10 +98,10 @@ export const SpriteImage: React.FC<SpriteImageProps> = ({
     imgStyle.transformOrigin = 'bottom center';
   }
 
-  return (
+  const imgEl = (
     <img
       src={currentUrl}
-      alt={alt ?? (activeTransform ? activeTransform.formName : form ? `${form.name} ${sp.name}` : sp.name)}
+      alt={alt ?? (fusion ? fusion.fusedName : activeTransform ? activeTransform.formName : form ? `${form.name} ${sp.name}` : sp.name)}
       draggable={false}
       style={Object.keys(imgStyle).length > 0 ? imgStyle : undefined}
       onLoad={(e) => {
@@ -124,4 +126,24 @@ export const SpriteImage: React.FC<SpriteImageProps> = ({
       className={`${isSmoothAnimated ? '' : 'pixelated'} ${alignClass} ${shouldIdleBob ? 'sprite-idle-bob' : ''} select-none ${className}`}
     />
   );
+
+  // Distinct composite visual representation for Fused Creatures (HYP-151)
+  if (fusion && variant !== 'icon') {
+    const secSp = getSpecies(fusion.secondarySpeciesId);
+    const secChain = getPartyIconChain(secSp.id, secSp.slug, fusion.secondaryShiny);
+    return (
+      <div className="relative inline-flex items-end justify-center">
+        {imgEl}
+        <img
+          src={secChain.primary}
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+          className="w-10 h-10 sm:w-12 sm:h-12 pixelated absolute -top-2 -right-2 drop-shadow-[0_0_8px_rgba(217,70,239,0.95)] opacity-90 pointer-events-none select-none"
+        />
+      </div>
+    );
+  }
+
+  return imgEl;
 };

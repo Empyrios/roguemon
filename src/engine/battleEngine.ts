@@ -20,6 +20,7 @@ import {
   getTeamSynergySummary,
 } from '../data/relics';
 import { getActiveItemSets, getBiomeTypeModifier } from '../data/contentExpansion';
+import { getCustomFormCombatPassive } from '../data/exceptionalCreatures';
 import { DARK_BIOMES } from '../data/biomes';
 import { revertTransformationOnFaint, tickBattleTransformation } from './transformationEngine';
 import { SeededRng } from './prng';
@@ -727,9 +728,12 @@ function executeSingleAttack(
       const defSets = getActiveItemSets(defender);
       const atkSetMult = atkSets.reduce((m, s) => m * (s.offenseMult ?? 1), 1);
       const defSetMult = defSets.reduce((m, s) => m * (s.defenseMult ?? 1), 1);
+      const atkFormPassive = getCustomFormCombatPassive(attacker.customFormId);
+      const defFormPassive = getCustomFormCombatPassive(defender.customFormId);
+      const formCombatMult = atkFormPassive.offenseMult * defFormPassive.defenseMult;
 
       if (attackerSide === 'player') {
-        let mult = synergy.offenseMultiplier * (metaB?.offenseMult ?? 1) * glassMult * biomeMult * atkSetMult * defSetMult;
+        let mult = synergy.offenseMultiplier * (metaB?.offenseMult ?? 1) * glassMult * biomeMult * atkSetMult * defSetMult * formCombatMult;
         if (defender.isBoss || state.encounter.type === 'trainer') {
           mult *= synergy.bossDamageMultiplier * (metaB?.bossMult ?? 1);
         }

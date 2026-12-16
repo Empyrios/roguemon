@@ -1,5 +1,12 @@
 # Roguemon Changelog
 
+## [1.7.0] — 2026-12-16
+### Exceptional Creatures, Fusion Visuals & Boost, Custom Form Passives & Echo Arena (HYP-147, 150..151, 153, 157, 164, 172, 174, 203, 207..208, 210..216, 218)
+- **Exceptional Individuals & Inherited Traits (`HYP-164`, `HYP-212`–`218`)**: Added Alpha, Perfect Specimen (6×31 IVs), Awakened, and Ancient traits plus `inheritDefeatedTrait` in `src/data/exceptionalCreatures.ts`.
+- **Distinct Custom Form Combat Identities (`HYP-147`)**: All 14 Custom Forms now grant unique mechanical passives in `battleEngine.ts`.
+- **Fused Creature Visuals & Mechanical Boost (`HYP-151`, `HYP-153`)**: `SpriteImage.tsx` renders a distinct dual-species composite overlay for fused Pokémon, and Fusion stat synergy was increased to make fusions mechanically worthwhile.
+- **Echo Arena & Strongest Historical Rematch (`HYP-207`, `HYP-210`, `HYP-211`)**: Added `selectStrongestHallEntry` and `createEchoArenaEncounter` plus Move PP upgrades (`HYP-208`).
+
 ## [1.6.0] — 2026-12-16
 ### Adventure Map Expansion, Fantasy Redesign & Run Quests (HYP-152, 154..156, 173, 175..179, 217, 219..223)
 - **7 New Adventure Map Landmark Encounters**: Added **Rest Camp** (`HYP-177`), **Black Market** (`HYP-217`), **Ancient Vault** (`HYP-219`), **Observatory** (`HYP-220`), **Auction House** (`HYP-221`), **Battle Arena** (`HYP-222`), and **Research Facility** (`HYP-223`) across `mapGenerator.ts`, `mapEncounters.ts`, and `App.tsx`.

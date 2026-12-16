@@ -16,11 +16,11 @@ export function buildFusedName(primaryName: string, secondaryName: string): stri
   return combined.length >= 4 ? combined : `${p.slice(0, 3)}${s.slice(-3).toLowerCase()}`;
 }
 
-/** Compute balanced fused base stats (50/50 weighted average + 4% synergy, prevents runaway power creep) */
+/** Compute balanced fused base stats (50/50 weighted average + 10% synergy bonus — HYP-153) */
 export function computeFusedBaseStats(primarySpeciesId: number, secondarySpeciesId: number): BaseStats {
   const a = getSpecies(primarySpeciesId).baseStats;
   const b = getSpecies(secondarySpeciesId).baseStats;
-  const blend = (x: number, y: number) => Math.min(220, Math.round(((x + y) / 2) * 1.04));
+  const blend = (x: number, y: number) => Math.min(230, Math.round(((x + y) / 2) * 1.1));
   return {
     hp: blend(a.hp, b.hp),
     atk: blend(a.atk, b.atk),

@@ -825,6 +825,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                   shinyTier={player.shinyTier}
                   customFormId={player.customFormId}
                   activeTransform={player.activeTransform}
+                  fusion={player.fusion}
                   reducedMotion={Boolean(meta.settings.reducedMotion)}
                   className="w-24 h-24 sm:w-36 sm:h-36 md:w-40 md:h-40 drop-shadow-[0_6px_8px_rgba(0,0,0,0.65)]"
                 />
@@ -918,6 +919,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                       shinyTier={enemy.shinyTier}
                       customFormId={enemy.customFormId}
                       activeTransform={enemy.activeTransform}
+                      fusion={enemy.fusion}
                       reducedMotion={Boolean(meta.settings.reducedMotion)}
                       className="w-24 h-24 sm:w-34 sm:h-34 md:w-38 md:h-38 drop-shadow-[0_6px_8px_rgba(0,0,0,0.65)]"
                     />
