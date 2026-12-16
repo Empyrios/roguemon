@@ -1,5 +1,12 @@
 # Roguemon Changelog
 
+## [1.8.0] — 2026-12-16
+### Inspector QoL, Party Presets, Boss Rush & Backend Reference Architecture (HYP-191..192, 195, 199..201, 225, 227..228, 237, 239, 264)
+- **Stat & Interaction Breakdown (`HYP-191`, `HYP-192`, `HYP-201`)**: Added `explainPokemonInteractions` covering Nature, Ability, Passive, Custom Form Passive, Held Items, and Item Set Synergies.
+- **Party Presets (`HYP-199`)**: Added local Party Preset persistence (`loadPartyPresets`, `savePartyPreset`, `deletePartyPreset`) in `src/engine/qolAndPresets.ts`.
+- **Boss Rush Map & Joint Co-op Draft/Roles (`HYP-225`, `HYP-227`, `HYP-228`)**: Added map-compatible `generateBossRushMap`, shared 16-pt Co-op starter budget validator, and Vanguard/Tactician asymmetric Co-op roles.
+- **Reusable Online Backend Reference Architecture (`HYP-264`)**: Documented future Weave-compatible authoritative server, cloud save, and community architecture in `docs/BACKEND_REFERENCE_ARCHITECTURE.md`.
+
 ## [1.7.0] — 2026-12-16
 ### Exceptional Creatures, Fusion Visuals & Boost, Custom Form Passives & Echo Arena (HYP-147, 150..151, 153, 157, 164, 172, 174, 203, 207..208, 210..216, 218)
 - **Exceptional Individuals & Inherited Traits (`HYP-164`, `HYP-212`–`218`)**: Added Alpha, Perfect Specimen (6×31 IVs), Awakened, and Ancient traits plus `inheritDefeatedTrait` in `src/data/exceptionalCreatures.ts`.
