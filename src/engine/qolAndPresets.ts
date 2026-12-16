@@ -54,35 +54,198 @@ export function deletePartyPreset(presetId: string): PartyPreset[] {
   return next;
 }
 
+export interface PresetValidationResult {
+  validSpeciesIds: number[];
+  totalCost: number;
+  warnings: string[];
+}
+
+/**
+ * Revalidate a saved Party Preset against current starter unlocks, point budget,
+ * duplicate rules, and optional co-op partner picks (HYP-199).
+ * Never bypasses draft rules or mutates an active run.
+ */
+export function validatePartyPresetForDraft(
+  preset: PartyPreset,
+  starters: Record<number, { unlocked?: boolean; costReductions?: number } | undefined>,
+  getCost: (speciesId: number) => number,
+  maxBudget = 10,
+  blockedSpeciesIds: number[] = []
+): PresetValidationResult {
+  const validSpeciesIds: number[] = [];
+  const warnings: string[] = [];
+  const seen = new Set<number>(blockedSpeciesIds);
+  let totalCost = 0;
+
+  if (!preset || !Array.isArray(preset.speciesIds)) {
+    return { validSpeciesIds: [], totalCost: 0, warnings: ['Malformed preset data ignored.'] };
+  }
+
+  for (const rawId of preset.speciesIds) {
+    if (typeof rawId !== 'number' || !Number.isInteger(rawId) || rawId < 1 || rawId > 1025) {
+      warnings.push(`Invalid species #${String(rawId)} skipped.`);
+      continue;
+    }
+    if (seen.has(rawId)) {
+      warnings.push(`${getSpecies(rawId).name} skipped (duplicate or already picked by partner).`);
+      continue;
+    }
+    const unlock = starters[rawId];
+    if (!unlock?.unlocked) {
+      warnings.push(`${getSpecies(rawId).name} is locked and was skipped.`);
+      continue;
+    }
+    const cost = getCost(rawId);
+    if (validSpeciesIds.length >= 6) {
+      warnings.push(`${getSpecies(rawId).name} skipped (party limit 6).`);
+      continue;
+    }
+    if (totalCost + cost > maxBudget) {
+      warnings.push(`${getSpecies(rawId).name} (${cost} pts) skipped — exceeds ${maxBudget} pt budget.`);
+      continue;
+    }
+    seen.add(rawId);
+    validSpeciesIds.push(rawId);
+    totalCost += cost;
+  }
+
+  return { validSpeciesIds, totalCost, warnings };
+}
+
+export interface InteractionExplanation {
+  category: 'nature' | 'ability' | 'passive' | 'item' | 'set' | 'form' | 'trait' | 'status';
+  title: string;
+  detail: string;
+  active: boolean;
+  stackInfo?: string;
+}
+
+/**
+ * Generate structured, state-aware explanations of a Pokémon's active & conditional item, ability,
+ * form, trait, and set interactions without leaking hidden enemy mechanics (HYP-192).
+ */
+export function explainPokemonInteractionsStructured(
+  mon: PokemonInstance,
+  opts?: { isEnemy?: boolean; weather?: string | null }
+): InteractionExplanation[] {
+  const out: InteractionExplanation[] = [];
+  const sp = getSpecies(mon.speciesId);
+  const hpRatio = mon.hp / Math.max(1, mon.maxHp);
+
+  const nat = NATURES[mon.natureId];
+  if (nat?.up && nat?.down) {
+    out.push({
+      category: 'nature',
+      title: `Nature (${nat.name})`,
+      detail: `+10% ${nat.up.toUpperCase()}, -10% ${nat.down.toUpperCase()}.`,
+      active: true,
+    });
+  }
+
+  const ab = getAbility(mon.abilityId);
+  const lowHpAbilities = new Set(['overgrow', 'blaze', 'torrent', 'swarm']);
+  const statusAbilities = new Set(['guts', 'marvel_scale', 'quick_feet']);
+  let abActive = true;
+  let abNote = ab.description;
+  if (lowHpAbilities.has(mon.abilityId)) {
+    abActive = hpRatio <= 1 / 3;
+    abNote = `${ab.description} (${abActive ? 'ACTIVE — HP ≤ 33%' : `Inactive — triggers at ≤33% HP, currently ${Math.round(hpRatio * 100)}%`})`;
+  } else if (statusAbilities.has(mon.abilityId)) {
+    abActive = mon.status !== null;
+    abNote = `${ab.description} (${abActive ? `ACTIVE — ${mon.status}` : 'Inactive — requires primary status'})`;
+  }
+  out.push({
+    category: 'ability',
+    title: `Ability: ${ab.name}`,
+    detail: abNote,
+    active: abActive,
+  });
+
+  if (mon.passiveUnlocked && !opts?.isEnemy) {
+    const pas = getAbility(sp.passiveAbility);
+    out.push({
+      category: 'passive',
+      title: `Passive: ${pas.name}`,
+      detail: pas.description,
+      active: true,
+    });
+  }
+
+  if (mon.awakenedPassiveId && !opts?.isEnemy) {
+    out.push({
+      category: 'passive',
+      title: `Awakened Passive: ${mon.awakenedPassiveId.replace(/_/g, ' ').toUpperCase()}`,
+      detail: 'Within-run achievement awakening active for the rest of this run.',
+      active: true,
+    });
+  }
+
+  if (mon.ancientAbilityId) {
+    out.push({
+      category: 'trait',
+      title: `Forgotten Ability: ${mon.ancientAbilityId.replace(/_/g, ' ').toUpperCase()}`,
+      detail: 'Ancient primordial rule active in combat with signature trade-off.',
+      active: true,
+    });
+  }
+
+  if (mon.customFormId) {
+    const fp = getCustomFormCombatPassive(mon.customFormId);
+    if (fp.label) {
+      out.push({
+        category: 'form',
+        title: `Custom Form Passive`,
+        detail: fp.label,
+        active: true,
+      });
+    }
+  }
+
+  if (mon.inheritedTraitId && !opts?.isEnemy) {
+    out.push({
+      category: 'trait',
+      title: `Inherited Trait: ${mon.inheritedTraitId.replace(/_/g, ' ').toUpperCase()}`,
+      detail: 'Equipped from defeated exceptional enemy (+10% signature bonus, -5% opposing defense trade-off).',
+      active: true,
+    });
+  }
+
+  // Never spoil hidden enemy held items if unrevealed; player party shows full stack & cap info
+  const visibleItems = opts?.isEnemy ? mon.heldItems.slice(0, 2) : mon.heldItems;
+  for (const h of visibleItems) {
+    const it = getItem(h.itemId);
+    const maxStack = it.maxStack ?? 5;
+    const isBerry = it.category === 'held_berry';
+    const activeNow = !isBerry || hpRatio <= 0.5 || mon.status !== null;
+    out.push({
+      category: 'item',
+      title: `${it.icon} ${it.name}`,
+      detail: isBerry && !activeNow ? `${it.description} (Dormant until trigger threshold)` : it.description,
+      active: activeNow,
+      stackInfo: `${h.count}/${maxStack}${h.count >= maxStack ? ' MAX' : ''}`,
+    });
+  }
+
+  for (const s of getActiveItemSets(mon)) {
+    out.push({
+      category: 'set',
+      title: `Set Synergy: ${s.name}`,
+      detail: s.description,
+      active: true,
+    });
+  }
+
+  return out;
+}
+
 /**
  * Generate human-readable explanations of a Pokémon's active stat, ability, item, form, and set interactions
  * (HYP-191, HYP-192, HYP-201).
  */
-export function explainPokemonInteractions(mon: PokemonInstance): string[] {
-  const lines: string[] = [];
-  const sp = getSpecies(mon.speciesId);
-  const nat = NATURES[mon.natureId];
-  if (nat?.up && nat?.down) {
-    lines.push(`Nature (${nat.name}): +10% ${nat.up.toUpperCase()}, -10% ${nat.down.toUpperCase()}.`);
-  }
-  const ab = getAbility(mon.abilityId);
-  lines.push(`Ability — ${ab.name}: ${ab.description}`);
-  if (mon.passiveUnlocked) {
-    const pas = getAbility(sp.passiveAbility);
-    lines.push(`Passive — ${pas.name}: ${pas.description}`);
-  }
-  if (mon.customFormId) {
-    const fp = getCustomFormCombatPassive(mon.customFormId);
-    if (fp.label) lines.push(`Custom Form Passive: ${fp.label}.`);
-  }
-  for (const h of mon.heldItems) {
-    const it = getItem(h.itemId);
-    lines.push(`Held (${it.name} x${h.count}): ${it.description}`);
-  }
-  for (const s of getActiveItemSets(mon)) {
-    lines.push(`Set Synergy — ${s.name}: ${s.description}`);
-  }
-  return lines;
+export function explainPokemonInteractions(mon: PokemonInstance, opts?: { isEnemy?: boolean }): string[] {
+  return explainPokemonInteractionsStructured(mon, opts).map((e) =>
+    `${e.title}${e.stackInfo ? ` [${e.stackInfo}]` : ''}: ${e.detail}`
+  );
 }
 
 /**

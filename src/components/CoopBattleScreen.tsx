@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import { Swords, CircleDot, Users, Shield, Crosshair, CheckCircle2, Clock } from 'lucide-react';
 import { RunState } from '../types/pokemon';
 import { CoopBattleState, CoopTurnAction } from '../engine/multiplayerEngine';
+import { ASYMMETRIC_COOP_ROLES } from '../engine/qolAndPresets';
 import { BIOMES } from '../data/biomes';
 import { getSpecies } from '../data/species';
 import { getMove } from '../data/moves';
@@ -120,6 +121,16 @@ export const CoopBattleScreen: React.FC<CoopBattleScreenProps> = ({
         {/* === 2v2 / 2v1 BATTLE STAGE === */}
         <div className="relative flex-1 min-h-[48%] lg:min-h-0 overflow-hidden flex flex-col justify-between p-2.5 sm:p-4">
           <BattleBackdrop biomeId={battle.biomeId} />
+
+          {/* Asymmetric Co-op Role Pill (HYP-228) */}
+          {run.asymmetricRole && (
+            <div className="relative z-20 mb-1 self-start inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-indigo-950/90 border border-indigo-400/70 text-[9px] font-pixel text-indigo-200">
+              <span>ROLE: {ASYMMETRIC_COOP_ROLES[run.asymmetricRole].name.toUpperCase()}</span>
+              <span className="text-slate-300 font-sans hidden sm:inline">
+                ({ASYMMETRIC_COOP_ROLES[run.asymmetricRole].description})
+              </span>
+            </div>
+          )}
 
           {/* ENEMY HUD PLATES (Top-Left, z-20 responsive grid so HP is never clipped on mobile — HYP-143) */}
           <div

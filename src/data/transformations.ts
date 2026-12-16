@@ -85,4 +85,5 @@ export const TRANSFORM_LABELS: Record<TransformationType, { name: string; icon: 
   primal: { name: 'Primal Reversion', icon: '🔥', color: 'border-orange-400 bg-orange-950/80 text-orange-200' },
   ultra_burst: { name: 'Ultra Burst', icon: '☀️', color: 'border-yellow-300 bg-yellow-950/80 text-yellow-100' },
   species_form: { name: 'Battle Form', icon: '✨', color: 'border-emerald-400 bg-emerald-950/80 text-emerald-200' },
+  bond_surge: { name: 'Bond Surge', icon: '💠', color: 'border-sky-300 bg-sky-950/80 text-sky-100' },
 };

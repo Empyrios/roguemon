@@ -60,6 +60,9 @@ export type TransportPacket =
   | { kind: 'COOP_BATTLE_START'; battle: CoopBattleState }
   | { kind: 'COOP_ACTION_SUBMIT'; role: 'host' | 'guest'; turn: number; action: CoopTurnAction }
   | { kind: 'COOP_TURN_RESULT'; battle: CoopBattleState }
+  | { kind: 'COOP_DRAFT_SYNC'; role: 'host' | 'guest'; speciesIds: number[]; totalCost: number; ready: boolean }
+  | { kind: 'ASYMMETRIC_ROLE_ASSIGN'; hostRole: 'vanguard' | 'tactician'; guestRole: 'vanguard' | 'tactician' }
+  | { kind: 'VERSUS_ELIMINATED'; role: 'host' | 'guest'; waveReached: number }
   | { kind: 'CHAT_PING'; fromRole: 'host' | 'guest'; fromName: string; text: string }
   | { kind: 'HEARTBEAT'; role: 'host' | 'guest'; ts: number };
 

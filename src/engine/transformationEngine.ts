@@ -7,6 +7,7 @@ import {
   ULTRA_BURST_SPECIES,
 } from '../data/transformations';
 import { getSpecies } from '../data/species';
+import { CURATED_ECHO_CHALLENGES } from '../data/exceptionalCreatures';
 import { TYPE_COLORS } from '../data/typesChart';
 import { getEffectiveTypes } from './stats';
 import { getDisplayName } from './pokemonFactory';
@@ -19,6 +20,11 @@ export function getAvailableTransformations(
   if (!mon || mon.hp <= 0) return [];
   // Strict anti-stacking: max 1 major transformation per battle, and no stacking on an already transformed mon
   if (state.transformUsedThisBattle || mon.activeTransform) return [];
+  // Curated Echo Challenge restriction enforcement (HYP-207): reject all transforms when noTransforms is active
+  if (state.curatedChallengeId) {
+    const ch = CURATED_ECHO_CHALLENGES.find((c) => c.id === state.curatedChallengeId);
+    if (ch?.restrictions.noTransforms) return [];
+  }
   // Require an active living enemy in the encounter
   const activeEnemy = state.encounter?.enemies?.[state.encounter.activeEnemyIndex];
   if (!activeEnemy || activeEnemy.hp <= 0) return [];
@@ -48,6 +54,9 @@ export function getAvailableTransformations(
   }
   if (unlocked.has('z_move') && !mon.hasUsedZMove) {
     available.push('z_move');
+  }
+  if (mon.bondTransformUnlocked) {
+    available.push('bond_surge');
   }
 
   return available;
@@ -181,6 +190,16 @@ export function activateTransformation(
         statMults: { atk: 1.65, spa: 1.65 },
         auraColor: '#facc15',
         spriteFilter: 'brightness(1.22) saturate(1.8) drop-shadow(0 0 14px rgba(250,204,21,0.95))',
+      };
+      break;
+    }
+    case 'bond_surge': {
+      active = {
+        type: 'bond_surge',
+        formName: `Bond-Awakened ${sp.name}`,
+        statMults: { atk: 1.18, spa: 1.18, spe: 1.15, def: 1.1, spd: 1.1 },
+        auraColor: '#38bdf8',
+        spriteFilter: 'brightness(1.16) saturate(1.55) drop-shadow(0 0 14px rgba(56,189,248,0.95))',
       };
       break;
     }

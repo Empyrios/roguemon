@@ -23,8 +23,10 @@ import { getMove } from '../data/moves';
 import { getAbility } from '../data/abilities';
 import { NATURES } from '../data/natures';
 import { rollRandomCustomForm } from '../data/customForms';
+import { applyExceptionalTrait, getBranchingEvolutions } from '../data/exceptionalCreatures';
 import { SeededRng } from './prng';
 import { generateAdventureMap } from './mapGenerator';
+import { generateBossRushMap } from './qolAndPresets';
 import { createInitialRival } from './rivalEngine';
 import { clearBattleTransformations } from './transformationEngine';
 import { equipEnemyHeldItems } from './enemyItems';
@@ -53,6 +55,7 @@ export interface StarterDraftSelection {
   abilityId: string;
   gender: Gender;
   passiveUnlocked: boolean;
+  inheritedTraitId?: string;
 }
 
 function getSpeciesBst(speciesId: number): number {
@@ -315,6 +318,15 @@ export function generateEncounter(
       if (isEndlessMilestone) {
         boss.nickname = `Apex ${getSpecies(bossSpeciesId).name}`;
       }
+      // Seeded rare exceptional boss traits: Alpha (HYP-216), Perfect (HYP-215), Ancient (HYP-212)
+      const bossTraitRoll = rng.next();
+      if (wave >= 15 && bossTraitRoll < 0.08 * corruptedMult) {
+        applyExceptionalTrait(boss, 'ancient', rng);
+      } else if (wave >= 5 && bossTraitRoll < 0.22 * corruptedMult) {
+        applyExceptionalTrait(boss, 'alpha', rng);
+      } else if (bossTraitRoll < 0.27 * corruptedMult) {
+        applyExceptionalTrait(boss, 'perfect', rng);
+      }
       applyLateGameThreatScaling(boss, wave, true, runConfig);
       equipEnemyHeldItems(boss, wave, 'boss', rng);
       return {
@@ -346,6 +358,16 @@ export function generateEncounter(
     shinyTier: sTier,
     customFormId: wildFormId,
   });
+  // Seeded rare exceptional wild traits: Alpha (HYP-216), Perfect (HYP-215), Ancient (HYP-212)
+  const wildTraitRoll = rng.next();
+  const traitRateMult = (lureActive ? 1.5 : 1) * corruptedMult;
+  if (wave >= 15 && wildTraitRoll < 0.025 * traitRateMult) {
+    applyExceptionalTrait(wild, 'ancient', rng);
+  } else if (wave >= 5 && wildTraitRoll < 0.08 * traitRateMult) {
+    applyExceptionalTrait(wild, 'alpha', rng);
+  } else if (wildTraitRoll < 0.11 * traitRateMult) {
+    applyExceptionalTrait(wild, 'perfect', rng);
+  }
   applyLateGameThreatScaling(wild, wave, false, runConfig);
   equipEnemyHeldItems(wild, wave, 'wild', rng);
 
@@ -379,8 +401,8 @@ export function createNewRun(
 ): RunState {
   const rng = new SeededRng(seed);
   const ivVal = Math.min(31, Math.max(24, options?.starterIvFloor ?? 24));
-  const party: PokemonInstance[] = starters.map((s) =>
-    createPokemonInstance({
+  const party: PokemonInstance[] = starters.map((s) => {
+    const mon = createPokemonInstance({
       speciesId: s.speciesId,
       level: 5,
       rng,
@@ -391,9 +413,14 @@ export function createNewRun(
       gender: s.gender,
       passiveUnlocked: s.passiveUnlocked,
       ivs: { hp: ivVal, atk: ivVal, def: ivVal, spa: ivVal, spd: ivVal, spe: ivVal },
-    })
-  );
+    });
+    if (s.inheritedTraitId) {
+      mon.inheritedTraitId = s.inheritedTraitId;
+    }
+    return mon;
+  });
 
+  const isBossRush = mode === 'boss_rush';
   const progressionMode: ProgressionMode =
     options?.progressionMode ?? (mode === 'endless' ? 'endless' : 'classic');
   const playerMode: PlayerMode =
@@ -401,14 +428,26 @@ export function createNewRun(
     (mode === 'coop' ? 'coop' : mode === 'versus' ? 'versus' : 'solo');
 
   const { biome, biomeWave } = getBiomeForWave(1);
-  const encounter = generateEncounter(1, biome, rng, false, 0, undefined, undefined, undefined, options?.runConfig);
+  const encounter = generateEncounter(
+    1,
+    biome,
+    rng,
+    false,
+    0,
+    isBossRush ? 'boss' : undefined,
+    undefined,
+    undefined,
+    options?.runConfig
+  );
 
-  // HYP-204: ALL run modes (Classic, Endless, Solo, Co-op, Versus) unify around the Adventure Map!
+  // HYP-204: ALL run modes (Classic, Endless, Boss Rush, Solo, Co-op, Versus) unify around the Adventure Map!
   return {
     runId: `run_${Date.now().toString(36)}`,
     mode,
     progressionMode,
     playerMode,
+    bossRush: isBossRush || undefined,
+    bossRushMaxActs: isBossRush ? 3 : undefined,
     seed,
     rngState: rng.state,
     wave: 1,
@@ -436,7 +475,9 @@ export function createNewRun(
     pokemonCaught: 0,
     startedAt: Date.now(),
     updatedAt: Date.now(),
-    adventureMap: generateAdventureMap(1, biome.id, seed),
+    adventureMap: isBossRush
+      ? generateBossRushMap(1, biome.id, seed)
+      : generateAdventureMap(1, biome.id, seed),
     activeEvent: null,
     seenEventIds: [],
     rival: createInitialRival(seed),
@@ -800,10 +841,12 @@ export function claimLootReward(
     const sp = getSpecies(mon.speciesId);
     if (sp.evolution?.level && mon.level >= sp.evolution.level) {
       if (!state.pendingEvolutions.some((e) => e.pokemonUid === mon.uid)) {
+        const branches = getBranchingEvolutions(mon, state.biomeId, state.bag);
         state.pendingEvolutions.push({
           pokemonUid: mon.uid,
           fromSpeciesId: mon.speciesId,
-          toSpeciesId: sp.evolution.targetId,
+          toSpeciesId: branches[0]?.targetSpeciesId ?? sp.evolution.targetId,
+          branches: branches.length > 1 ? branches : undefined,
         });
       }
     }

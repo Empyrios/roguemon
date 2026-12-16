@@ -32,6 +32,8 @@ import { getMove } from '../data/moves';
 import { getItem, ITEMS } from '../data/items';
 import { getCustomForm } from '../data/customForms';
 import { getCustomShinyStyle } from '../data/sprites';
+import { EXCEPTIONAL_TRAITS } from '../data/exceptionalCreatures';
+import { ASYMMETRIC_COOP_ROLES } from '../engine/qolAndPresets';
 import { TRANSFORM_LABELS } from '../data/transformations';
 import { getAvailableTransformations } from '../engine/transformationEngine';
 import { getEffectivenessLabel, getTypeEffectiveness, TYPE_COLORS } from '../data/typesChart';
@@ -84,6 +86,8 @@ function getTransformShortBadge(t: ActiveTransformation): { label: string; color
       return { label: 'ULTRA', colorClass: 'bg-yellow-400 border-yellow-200 text-slate-950' };
     case 'species_form':
       return { label: 'FORM', colorClass: 'bg-emerald-600 border-emerald-300 text-white' };
+    case 'bond_surge':
+      return { label: 'BOND SURGE', colorClass: 'bg-sky-500 border-sky-200 text-slate-950' };
   }
 }
 
@@ -352,6 +356,24 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
             audio.playEvolve();
             pushFloat(ev.side, ev.formName.toUpperCase(), 'text-fuchsia-300');
             await wait(520);
+            break;
+
+          case 'AWAKENED':
+            audio.playLevelUp();
+            pushFloat('player', `⚡ ${ev.passiveName.toUpperCase()}`, 'text-amber-300');
+            await wait(500);
+            break;
+
+          case 'BOND_UNLOCKED':
+            audio.playEvolve();
+            pushFloat('player', '💠 BOND SURGE READY!', 'text-sky-300');
+            await wait(500);
+            break;
+
+          case 'EXCEPTIONAL_REVEAL':
+            audio.playSuperEffective();
+            pushFloat('enemy', `${ev.label.toUpperCase()}!`, 'text-rose-300');
+            await wait(480);
             break;
 
           case 'DAMAGE': {
@@ -685,6 +707,14 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
 
           {/* ENEMY HUD PLATE (Top-Left, z-20 above sprites so HP is never obscured — HYP-143) */}
           <div className="relative z-20 shrink-0 max-w-[275px] sm:max-w-[320px] w-[78%] sm:w-[72%]">
+            {run.playerMode === 'coop' && run.asymmetricRole && (
+              <div className="mb-1 inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-indigo-950/90 border border-indigo-400/70 text-[9px] font-pixel text-indigo-200">
+                <span>ROLE: {ASYMMETRIC_COOP_ROLES[run.asymmetricRole].name.toUpperCase()}</span>
+                <span className="text-slate-300 font-sans">
+                  ({ASYMMETRIC_COOP_ROLES[run.asymmetricRole].description})
+                </span>
+              </div>
+            )}
             <div className="hud-plate-enemy bg-slate-950/92 border-l-4 border-y-2 border-r-2 border-rose-500/85 pl-2.5 pr-4 py-1.5 sm:py-2 shadow-lg">
               <div className="flex items-center justify-between gap-1">
                 <div className="flex items-center gap-1 min-w-0">
@@ -699,11 +729,19 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                       BOSS
                     </span>
                   )}
+                  {enemy.exceptionalTrait && (
+                    <span
+                      className="px-1 py-0.5 bg-amber-500 text-slate-950 font-pixel text-[8px] rounded-sm shrink-0"
+                      title={EXCEPTIONAL_TRAITS[enemy.exceptionalTrait].description}
+                    >
+                      {EXCEPTIONAL_TRAITS[enemy.exceptionalTrait].icon} {EXCEPTIONAL_TRAITS[enemy.exceptionalTrait].label}
+                    </span>
+                  )}
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
                   <span className="font-pixel text-[11px] text-amber-300">Lv.{enemy.level}</span>
                   <button
-                    onClick={() => setInspectMon({ mon: enemy, label: enemy.isBoss ? 'Biome Boss' : 'Foe' })}
+                    onClick={() => setInspectMon({ mon: enemy, label: enemy.isBoss ? 'Enemy Biome Boss' : 'Enemy Foe' })}
                     className="p-1 text-slate-300 hover:text-amber-300"
                     aria-label="Inspect foe"
                   >

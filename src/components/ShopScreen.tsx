@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { RefreshCw, ArrowRightLeft, Coins, Sparkles, ArrowRight, Info } from 'lucide-react';
-import { PokemonInstance, RunState } from '../types/pokemon';
+import { MoveUpgradeKind, PokemonInstance, RunState } from '../types/pokemon';
 import { getItem, RARITY_META, SHOP_ITEMS } from '../data/items';
+import { getMove } from '../data/moves';
+import { MOVE_UPGRADE_DEFS } from '../data/exceptionalCreatures';
 import { getActiveRelicDefs, getRelic, getTeamSynergySummary, MAX_RELIC_SLOTS } from '../data/relics';
 import { getSpecies } from '../data/species';
 import { getCustomForm } from '../data/customForms';
@@ -19,6 +21,7 @@ interface ShopScreenProps {
   onReroll: () => boolean;
   onTransferItem: (fromIdx: number, toIdx: number, itemId: string) => void;
   onSelectLead: (partyIndex: number) => void;
+  onUpgradeMove?: (partyIdx: number, moveIdx: number, kind: MoveUpgradeKind) => { ok: boolean; message: string };
   onOpenForge?: () => void;
   onSkipToNextWave: () => void;
 }
@@ -31,10 +34,13 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
   onReroll,
   onTransferItem,
   onSelectLead,
+  onUpgradeMove,
   onOpenForge,
   onSkipToNextWave,
 }) => {
   const [selectedPartyIdx, setSelectedPartyIdx] = useState(run.activePartyIndex);
+  const [showMoveForge, setShowMoveForge] = useState(false);
+  const [selectedMoveIdx, setSelectedMoveIdx] = useState(0);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [transferMode, setTransferMode] = useState<{ fromIdx: number; itemId: string } | null>(null);
   const [inspectMon, setInspectMon] = useState<PokemonInstance | null>(null);
@@ -361,6 +367,96 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
               Reroll ({rerollCost}G)
             </button>
           </div>
+
+          {/* Move Customisation & Rare Move Upgrades (HYP-208) */}
+          {onUpgradeMove && run.party[selectedPartyIdx] && (
+            <div className="bg-slate-900/90 border border-cyan-500/40 rounded-xl p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <span className="font-pixel text-[11px] text-cyan-300 uppercase">
+                    🔮 Move Customisation Forge ({getSpecies(run.party[selectedPartyIdx].speciesId).name})
+                  </span>
+                  <div className="text-[10px] text-slate-400">
+                    Permanently upgrade a move with Echo Strike, Vital Siphon, Arc Cleave, or PP Mastery.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    audio.playBlip();
+                    setShowMoveForge((v) => !v);
+                  }}
+                  className="px-2.5 py-1 rounded bg-cyan-950 hover:bg-cyan-900 border border-cyan-400 text-cyan-200 font-pixel text-[10px]"
+                >
+                  {showMoveForge ? 'Hide Forge' : 'Customize Moves'}
+                </button>
+              </div>
+              {showMoveForge && (
+                <div className="space-y-2 pt-1 border-t border-slate-800">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                    {run.party[selectedPartyIdx].moves.map((slot, mIdx) => {
+                      const mv = getMove(slot.moveId);
+                      return (
+                        <button
+                          key={`${slot.moveId}_${mIdx}`}
+                          type="button"
+                          onClick={() => setSelectedMoveIdx(mIdx)}
+                          className={`rounded border p-1.5 text-left text-[10px] ${
+                            selectedMoveIdx === mIdx
+                              ? 'bg-cyan-950/70 border-cyan-300 text-white'
+                              : 'bg-slate-950 border-slate-700 text-slate-300'
+                          }`}
+                        >
+                          <div className="font-pixel truncate">{mv.name}</div>
+                          <div className="text-[9px] text-slate-400 flex items-center justify-between mt-0.5">
+                            <span>PP {slot.pp}/{slot.maxPp}</span>
+                            {slot.upgrade && (
+                              <span className="px-1 rounded bg-amber-500/20 text-amber-300 font-pixel">
+                                {slot.upgrade.label}
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {(Object.values(MOVE_UPGRADE_DEFS)).map((uDef) => {
+                      const targetSlot = run.party[selectedPartyIdx].moves[selectedMoveIdx];
+                      const targetMove = targetSlot ? getMove(targetSlot.moveId) : null;
+                      const eligible =
+                        Boolean(targetSlot && targetMove) &&
+                        (!uDef.requiresDamage || (targetMove!.category !== 'status' && targetMove!.power > 0)) &&
+                        (uDef.kind === 'pp_boost'
+                          ? targetSlot!.maxPp < 64
+                          : !targetSlot!.upgrade || targetSlot!.upgrade.kind === 'pp_boost');
+                      const canAfford = run.gold >= uDef.cost;
+                      return (
+                        <button
+                          key={uDef.kind}
+                          type="button"
+                          disabled={!eligible || !canAfford}
+                          onClick={() => {
+                            const res = onUpgradeMove(selectedPartyIdx, selectedMoveIdx, uDef.kind);
+                            if (res.ok) audio.playLevelUp();
+                            else audio.playCancel();
+                            setFeedback({ ok: res.ok, text: res.message });
+                          }}
+                          className="rounded border border-slate-700 bg-slate-950 hover:border-cyan-400 disabled:opacity-40 p-2 text-left text-[10px]"
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="font-pixel text-cyan-200">{uDef.label}</span>
+                            <span className="font-mono text-amber-300">{uDef.cost}G</span>
+                          </div>
+                          <div className="text-slate-400 mt-0.5">{uDef.description}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             {run.lootOptions.map((opt) => {

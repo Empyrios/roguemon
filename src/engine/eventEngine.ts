@@ -1,8 +1,10 @@
 import { RandomEventDef, EventChoiceDef, RANDOM_EVENTS, getEvent } from '../data/events';
-import { RunState, ShinyTier, BattleStatKey } from '../types/pokemon';
+import { RunState, ShinyTier, BattleStatKey, MoveUpgradeKind } from '../types/pokemon';
 import { getItem, ITEM_LIST } from '../data/items';
 import { getSpecies } from '../data/species';
+import { getMove } from '../data/moves';
 import { rollRandomCustomForm } from '../data/customForms';
+import { applyExceptionalTrait, upgradePokemonMoveSlot } from '../data/exceptionalCreatures';
 import { SeededRng } from './prng';
 import { addHeldItem, applyStatStageDelta, expForLevel } from './stats';
 import { applyTransformItem, ensureValidActivePartyIndex } from './runEngine';
@@ -10,23 +12,27 @@ import { clearBattleTransformations } from './transformationEngine';
 import { createPokemonInstance, fullHealPokemon, recalculatePokemonStats } from './pokemonFactory';
 
 const ENCHANT_ITEMS = ITEM_LIST.filter((i) => i.category === 'enchant');
-const LEGENDARY_IDS = [144, 145, 146, 150, 151, 243, 244, 245, 249, 250, 251, 380, 381, 382, 383, 384, 385, 483, 484, 487, 491, 643, 644, 716, 717, 791, 792, 888, 889, 890, 1007, 1008];
+const LEGENDARY_IDS = [144, 145, 146, 150, 151, 243, 244, 245, 249, 250, 251, 380, 381, 382, 383, 384, 385, 483, 484, 487, 491, 493, 643, 644, 716, 717, 791, 792, 888, 889, 890, 1007, 1008];
+const ANCIENT_GUARDIAN_IDS = [142, 248, 306, 376, 445, 483, 484, 487, 637, 884];
 
-/** Deterministically pick an unseen event matching biome & rarity weights */
+/** Deterministically pick an unseen event matching biome, wave gate & rarity weights */
 export function selectRandomEvent(state: RunState, preferSecret = false): RandomEventDef {
   const rng = new SeededRng(state.rngState);
   const seen = new Set(state.seenEventIds ?? []);
 
   let candidates = RANDOM_EVENTS.filter((ev) => {
     if (seen.has(ev.id)) return false;
+    if (ev.minWave && state.wave < ev.minWave) return false;
     if (ev.biomes && !ev.biomes.includes(state.biomeId)) return false;
     if (preferSecret && ev.rarity === 'common') return false;
     return true;
   });
 
   if (candidates.length === 0) {
-    // Allow repeats only if all events seen
-    candidates = RANDOM_EVENTS.filter((ev) => !ev.biomes || ev.biomes.includes(state.biomeId));
+    // Allow repeats only if all eligible events seen (still respecting minWave gate!)
+    candidates = RANDOM_EVENTS.filter(
+      (ev) => (!ev.minWave || state.wave >= ev.minWave) && (!ev.biomes || ev.biomes.includes(state.biomeId))
+    );
   }
 
   const weighted: Array<{ ev: RandomEventDef; w: number }> = candidates.map((ev) => ({
@@ -251,23 +257,40 @@ export function resolveEventChoice(
     }
 
     case 'ambush_battle':
-    case 'legendary_battle': {
+    case 'legendary_battle':
+    case 'divine_shrine_battle':
+    case 'ancient_guardian_battle': {
       ensureValidActivePartyIndex(state);
       clearBattleTransformations(state);
-      const isLeg = choice.outcome === 'legendary_battle';
-      const targetId = isLeg ? rng.pick(LEGENDARY_IDS) : rng.pick([25, 133, 214, 215, 359, 448, 570, 778]);
-      const lvl = Math.max(5, Math.min(state.levelCap + 1, (lead?.level ?? 5) + (isLeg ? 2 : 0)));
+      const isDivine = choice.outcome === 'divine_shrine_battle';
+      const isAncient = choice.outcome === 'ancient_guardian_battle';
+      const isLeg = choice.outcome === 'legendary_battle' || isDivine;
+      const eligibleLegs = state.wave >= 30 ? LEGENDARY_IDS : LEGENDARY_IDS.filter((id) => id !== 493);
+      const targetId = isDivine
+        ? 493
+        : isAncient
+          ? rng.pick(ANCIENT_GUARDIAN_IDS)
+          : isLeg
+            ? rng.pick(eligibleLegs)
+            : rng.pick([25, 133, 214, 215, 359, 448, 570, 778]);
+      const lvl = Math.max(5, Math.min(state.levelCap + 2, (lead?.level ?? 5) + (isDivine ? 3 : isLeg || isAncient ? 2 : 0)));
       const foe = createPokemonInstance({
         speciesId: targetId,
         level: lvl,
         rng,
-        shiny: rng.chance(isLeg ? 0.15 : 0.08),
-        shinyTier: rng.chance(isLeg ? 0.15 : 0.08) ? 2 : 0,
-        isBoss: isLeg,
-        bossShields: isLeg ? 2 : undefined,
+        shiny: rng.chance(isDivine ? 0.25 : isLeg ? 0.15 : 0.08),
+        shinyTier: rng.chance(isDivine ? 0.25 : isLeg ? 0.15 : 0.08) ? 2 : 0,
+        isBoss: isLeg || isAncient,
+        bossShields: isDivine ? 3 : isLeg || isAncient ? 2 : undefined,
       });
+      if (isDivine || isAncient) {
+        applyExceptionalTrait(foe, 'ancient', rng);
+      } else if (isLeg && rng.chance(0.4)) {
+        applyExceptionalTrait(foe, 'alpha', rng);
+      }
       state.encounter = {
-        type: isLeg ? 'boss' : 'wild',
+        type: isLeg || isAncient ? 'boss' : 'wild',
+        trainerTitle: isDivine ? 'DIVINE SHRINE' : isAncient ? 'ANCIENT GUARDIAN' : undefined,
         enemies: [foe],
         activeEnemyIndex: 0,
         canCatch: true,
@@ -275,6 +298,27 @@ export function resolveEventChoice(
       };
       state.phase = 'battle';
       triggeredBattle = true;
+      break;
+    }
+
+    case 'upgrade_move': {
+      const kind = (choice.itemId as MoveUpgradeKind) ?? 'pp_boost';
+      if (lead) {
+        let upgradedIdx = -1;
+        for (let i = 0; i < lead.moves.length; i++) {
+          if (upgradePokemonMoveSlot(lead, i, kind)) {
+            upgradedIdx = i;
+            break;
+          }
+        }
+        if (upgradedIdx >= 0) {
+          const mv = getMove(lead.moves[upgradedIdx].moveId);
+          message = `${getSpecies(lead.speciesId).name}'s ${mv.name} was upgraded (${lead.moves[upgradedIdx].upgrade?.label ?? 'UPG'})!`;
+        } else {
+          state.gold += 150;
+          message = 'No eligible move slot could accept that upgrade — gained +150G instead!';
+        }
+      }
       break;
     }
 

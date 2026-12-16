@@ -4,7 +4,10 @@ import {
   AdventureMapNode,
   BattleAction,
   BattleEvent,
+  EvolutionBranchOption,
+  HallOfFameEntry,
   MetaSave,
+  MoveUpgradeKind,
   RunConfigOptions,
   RunMode,
   RunState,
@@ -14,7 +17,7 @@ import {
 import { getMove } from './data/moves';
 import { getSpecies } from './data/species';
 import { BIOMES } from './data/biomes';
-import { evolvePokemon, fullHealPokemon } from './engine/pokemonFactory';
+import { createPokemonInstance, evolvePokemon, fullHealPokemon, recalculatePokemonStats } from './engine/pokemonFactory';
 import { resolveBattleTurn, TurnResolutionResult } from './engine/battleEngine';
 import {
   advanceToNextWave,
@@ -32,6 +35,15 @@ import {
   transferHeldItem,
 } from './engine/runEngine';
 import { generateAdventureMap } from './engine/mapGenerator';
+import { generateBossRushMap } from './engine/qolAndPresets';
+import {
+  applyExceptionalTrait,
+  createEchoArenaEncounter,
+  CURATED_ECHO_CHALLENGES,
+  CuratedEchoChallengeDef,
+  MOVE_UPGRADE_DEFS,
+  upgradePokemonMoveSlot,
+} from './data/exceptionalCreatures';
 import { advanceRunQuest, resolveSpecialMapNode } from './engine/mapEncounters';
 import { resolveEventChoice, selectRandomEvent } from './engine/eventEngine';
 import { fusePartyPokemon, unfusePartyPokemon } from './engine/fusionEngine';
@@ -106,12 +118,24 @@ import { SaveBackupModal } from './components/SaveBackupModal';
 import { GuideModal } from './components/GuideModal';
 import { SpriteImage } from './components/SpriteImage';
 
-type Screen = 'title' | 'draft' | 'run';
+type Screen = 'title' | 'draft' | 'run' | 'arena';
 
 export const App: React.FC = () => {
   const [meta, setMeta] = useState<MetaSave>(() => loadMetaSave());
   const [activeRun, setActiveRun] = useState<RunState | null>(() => loadActiveRun());
   const [screen, setScreen] = useState<Screen>('title');
+  // Isolated Echo Arena & Curated Challenge state (HYP-207, HYP-210, HYP-211) — never overwrites activeRun!
+  const [arenaRun, setArenaRun] = useState<RunState | null>(null);
+  const [arenaEvents, setArenaEvents] = useState<BattleEvent[]>([]);
+  const [arenaForcedSwitch, setArenaForcedSwitch] = useState(false);
+  const arenaOutcomeRef = useRef<'victory' | 'defeat' | 'caught' | 'fled' | null>(null);
+  // Joint Co-op Shared Draft partner picks (HYP-225)
+  const [coopPartnerDraft, setCoopPartnerDraft] = useState<{
+    partnerName: string;
+    speciesIds: number[];
+    totalCost: number;
+    ready: boolean;
+  } | null>(null);
 
   // Modals
   const [showGacha, setShowGacha] = useState(false);
@@ -381,9 +405,43 @@ export const App: React.FC = () => {
           roomCode: pkt.roomCode,
           coopSubMode: pkt.coopSubMode ?? 'classic',
         });
+        const partnerName =
+          myRole === 'host'
+            ? mpRoomRef.current?.players.guest?.name ?? 'Partner'
+            : mpRoomRef.current?.players.host.name ?? 'Host';
+        setCoopPartnerDraft(
+          pkt.mode === 'coop'
+            ? { partnerName, speciesIds: [], totalCost: 0, ready: false }
+            : null
+        );
         setDraftInitialMode(pkt.mode);
         setScreen('draft');
         flashMpToast(`Launched 2P ${pkt.mode.toUpperCase()} (Room ${pkt.roomCode})!`);
+        break;
+      }
+      case 'COOP_DRAFT_SYNC': {
+        if (pkt.role === myRole) break;
+        const partnerName =
+          myRole === 'host'
+            ? mpRoomRef.current?.players.guest?.name ?? 'Partner'
+            : mpRoomRef.current?.players.host.name ?? 'Host';
+        setCoopPartnerDraft({
+          partnerName,
+          speciesIds: pkt.speciesIds,
+          totalCost: pkt.totalCost,
+          ready: pkt.ready,
+        });
+        break;
+      }
+      case 'ASYMMETRIC_ROLE_ASSIGN': {
+        const assigned = myRole === 'host' ? pkt.hostRole : pkt.guestRole;
+        setActiveRun((cur) => (cur ? { ...cur, asymmetricRole: assigned } : cur));
+        flashMpToast(`Co-op Role Assigned: ${assigned.toUpperCase()}`);
+        break;
+      }
+      case 'VERSUS_ELIMINATED': {
+        if (pkt.role === myRole) break;
+        flashMpToast(`Opponent was eliminated at Wave ${pkt.waveReached}!`);
         break;
       }
       case 'RUN_VICTORY': {
@@ -655,6 +713,16 @@ export const App: React.FC = () => {
       roomCode: activeRoom.roomCode,
       coopSubMode: activeRoom.coopSubMode,
     });
+    setCoopPartnerDraft(
+      activeRoom.mode === 'coop'
+        ? {
+            partnerName: activeRoom.players.guest?.name ?? 'Partner',
+            speciesIds: [],
+            totalCost: 0,
+            ready: false,
+          }
+        : null
+    );
     setDraftInitialMode(activeRoom.mode);
     setScreen('draft');
   };
@@ -920,6 +988,22 @@ export const App: React.FC = () => {
     if (pendingMpSeed) {
       newRun.multiplayerRoomId = pendingMpSeed.roomCode;
       newRun.multiplayerRole = mpRoleRef.current;
+      // Independent RNG stream for Guest in Versus mode (HYP-130)
+      if (playerMode === 'versus' && mpRoleRef.current === 'guest') {
+        newRun.rngState = ((newRun.seed ^ 0x9e3779b9) >>> 0) || 1;
+      }
+      // Asymmetric Co-op Roles (HYP-228): Host = Vanguard Striker, Guest = Tactical Support
+      if (playerMode === 'coop') {
+        newRun.asymmetricRole = mpRoleRef.current === 'host' ? 'vanguard' : 'tactician';
+        if (mpRoleRef.current === 'host') {
+          mpTransportRef.current?.send({
+            kind: 'ASYMMETRIC_ROLE_ASSIGN',
+            hostRole: 'vanguard',
+            guestRole: 'tactician',
+          });
+        }
+      }
+      setCoopPartnerDraft(null);
       setPendingMpSeed(null);
     }
     const firstEnemy = newRun.encounter.enemies[0];
@@ -1059,15 +1143,37 @@ export const App: React.FC = () => {
       case 'biome_fork': {
         const nextBiomeId = node.nextBiomeId ?? cloned.biomeId;
         const nextAct = map.act + 1;
+        // Boss Rush 3-Act completion check & restricted recovery (HYP-227)
+        if (cloned.bossRush && map.act >= (cloned.bossRushMaxActs ?? 3)) {
+          cloned.phase = 'victory';
+          cloned.updatedAt = Date.now();
+          setMeta((prev) => ({
+            ...prev,
+            vouchers: prev.vouchers + 3,
+            metaShards: (prev.metaShards ?? 0) + 60,
+          }));
+          audio.playVictory();
+          break;
+        }
         cloned.biomeId = nextBiomeId;
         cloned.wave += 1;
         cloned.levelCap = getLevelCapForWave(cloned.wave);
-        cloned.party.forEach(fullHealPokemon);
+        if (cloned.bossRush) {
+          for (const m of cloned.party) {
+            if (m.hp > 0) {
+              m.hp = Math.min(m.maxHp, m.hp + Math.max(1, Math.floor(m.maxHp * 0.35)));
+            }
+          }
+          cloned.adventureMap = generateBossRushMap(nextAct, nextBiomeId, cloned.seed);
+          setBiomeBanner(`Boss Rush Act ${nextAct}/${cloned.bossRushMaxActs ?? 3}: ${BIOMES[nextBiomeId].name} (+35% Restricted Heal)`);
+        } else {
+          cloned.party.forEach(fullHealPokemon);
+          cloned.adventureMap = generateAdventureMap(nextAct, nextBiomeId, cloned.seed);
+          setBiomeBanner(`Act ${nextAct}: Entering ${BIOMES[nextBiomeId].name}! Party Fully Healed!`);
+        }
         cloned.xItemStages = {};
-        cloned.adventureMap = generateAdventureMap(nextAct, nextBiomeId, cloned.seed);
         cloned.phase = 'map';
         audio.playHeal();
-        setBiomeBanner(`Act ${nextAct}: Entering ${BIOMES[nextBiomeId].name}! Party Fully Healed!`);
         setTimeout(() => setBiomeBanner(null), 2800);
         break;
       }
@@ -1148,6 +1254,25 @@ export const App: React.FC = () => {
           enemyMon?.shinyTier ?? (result.caughtShiny ? 1 : 0)
         )
       );
+    }
+
+    // Record unlocked Inherited Trait from defeated exceptional enemy once (HYP-218)
+    if (result.unlockedInheritedTraitId) {
+      const tId = result.unlockedInheritedTraitId;
+      setMeta((prev) => {
+        const existing = prev.inheritedTraits ?? [];
+        if (existing.includes(tId)) return prev;
+        return { ...prev, inheritedTraits: [...existing, tId] };
+      });
+    }
+
+    // Notify Versus partner on early elimination (HYP-130)
+    if (result.battleEnded === 'defeat' && cloned.playerMode === 'versus' && mpTransportRef.current) {
+      mpTransportRef.current.send({
+        kind: 'VERSUS_ELIMINATED',
+        role: mpRoleRef.current,
+        waveReached: cloned.wave,
+      });
     }
 
     setActiveRun(cloned);
@@ -1357,14 +1482,22 @@ export const App: React.FC = () => {
     setActiveRun(cloned);
   };
 
-  // Pending Evolution modal handlers
-  const handleConfirmEvolve = () => {
+  // Pending Evolution modal handlers (with Branching Custom Evolutions — HYP-203)
+  const handleConfirmEvolve = (chosenBranch?: EvolutionBranchOption) => {
     if (!activeRun || activeRun.pendingEvolutions.length === 0) return;
     const cloned = structuredClone(activeRun);
     const req = cloned.pendingEvolutions.shift()!;
     const mon = cloned.party.find((p) => p.uid === req.pokemonUid);
     if (mon) {
-      const newMoves = evolvePokemon(mon, req.toSpeciesId);
+      const targetId = chosenBranch?.targetSpeciesId ?? req.toSpeciesId;
+      if (chosenBranch?.consumeItemId && (cloned.bag[chosenBranch.consumeItemId] ?? 0) > 0) {
+        cloned.bag[chosenBranch.consumeItemId] = Math.max(0, cloned.bag[chosenBranch.consumeItemId] - 1);
+      }
+      if (chosenBranch?.customFormId) {
+        mon.customFormId = chosenBranch.customFormId;
+      }
+      const newMoves = evolvePokemon(mon, targetId);
+      recalculatePokemonStats(mon);
       for (const mId of newMoves) {
         if (mon.moves.length < 4) {
           const def = getMove(mId);
@@ -1375,6 +1508,154 @@ export const App: React.FC = () => {
       }
     }
     setActiveRun(cloned);
+  };
+
+  // Move Customisation Forge handler (HYP-208)
+  const handleUpgradeMove = (partyIdx: number, moveIdx: number, kind: MoveUpgradeKind) => {
+    if (!activeRun) return { ok: false, message: 'No active run.' };
+    const def = MOVE_UPGRADE_DEFS[kind];
+    if (activeRun.gold < def.cost) {
+      return { ok: false, message: `Need ${def.cost}G for ${def.label}.` };
+    }
+    const cloned = structuredClone(activeRun);
+    const mon = cloned.party[partyIdx];
+    if (!mon) return { ok: false, message: 'Invalid Pokémon.' };
+    const ok = upgradePokemonMoveSlot(mon, moveIdx, kind);
+    if (!ok) {
+      return { ok: false, message: 'That move is not eligible or is already upgraded.' };
+    }
+    cloned.gold -= def.cost;
+    setActiveRun(cloned);
+    return { ok: true, message: `Upgraded move with ${def.label}!` };
+  };
+
+  // Isolated Echo Arena & Curated Echo Challenge Launchers (HYP-207, HYP-210, HYP-211)
+  const buildArenaPlayerParty = (targetLevel: number) => {
+    if (activeRun && activeRun.party.length > 0) {
+      return structuredClone(activeRun.party).map((m) => {
+        m.level = Math.max(m.level, targetLevel);
+        recalculatePokemonStats(m);
+        m.hp = m.maxHp;
+        m.status = null;
+        return m;
+      });
+    }
+    const rng = new SeededRng(0x51a7);
+    return [6, 9, 3].map((spId) =>
+      createPokemonInstance({ speciesId: spId, level: targetLevel, rng })
+    );
+  };
+
+  const handleLaunchEchoArena = (entry: HallOfFameEntry, kind: 'selected' | 'strongest') => {
+    const label =
+      kind === 'strongest'
+        ? `Strongest Champion Rematch (${new Date(entry.completedAt).toLocaleDateString()})`
+        : `Echo Arena (${new Date(entry.completedAt).toLocaleDateString()})`;
+    const enc = createEchoArenaEncounter(entry, 50, entry.seed, label);
+    const avgLvl = Math.max(45, Math.round(enc.enemies.reduce((s, e) => s + e.level, 0) / Math.max(1, enc.enemies.length)));
+    const practiceParty = buildArenaPlayerParty(avgLvl);
+    const isolated = createNewRun(
+      [{ speciesId: practiceParty[0].speciesId, shiny: false, natureId: 'hardy', abilityId: practiceParty[0].abilityId, gender: 'M', passiveUnlocked: false }],
+      'classic',
+      entry.seed ^ 0x4242
+    );
+    isolated.party = practiceParty;
+    isolated.encounter = enc;
+    isolated.phase = 'battle';
+    isolated.wave = 50;
+    setShowHallOfFame(false);
+    setArenaRun(isolated);
+    setArenaEvents([]);
+    setArenaForcedSwitch(false);
+    arenaOutcomeRef.current = null;
+    setScreen('arena');
+  };
+
+  const handleLaunchCuratedChallenge = (ch: CuratedEchoChallengeDef) => {
+    const rng = new SeededRng(0xcafe + ch.version);
+    const enemies = ch.team.map((spec, idx) => {
+      const m = createPokemonInstance({
+        speciesId: spec.speciesId,
+        level: spec.level,
+        rng,
+        customFormId: spec.customFormId,
+        isBoss: idx === ch.team.length - 1,
+        bossShields: idx === ch.team.length - 1 ? 2 : undefined,
+      });
+      if (spec.trait) applyExceptionalTrait(m, spec.trait, rng);
+      return m;
+    });
+    const avgLvl = Math.max(45, Math.round(enemies.reduce((s, e) => s + e.level, 0) / enemies.length));
+    const practiceParty = buildArenaPlayerParty(avgLvl);
+    const isolated = createNewRun(
+      [{ speciesId: practiceParty[0].speciesId, shiny: false, natureId: 'hardy', abilityId: practiceParty[0].abilityId, gender: 'M', passiveUnlocked: false }],
+      'classic',
+      0xcafe + ch.version
+    );
+    isolated.party = practiceParty;
+    isolated.curatedChallengeId = ch.id;
+    isolated.encounter = {
+      type: 'trainer',
+      trainerTitle: `CURATED v${ch.version}`,
+      trainerName: ch.title,
+      enemies,
+      activeEnemyIndex: 0,
+      canCatch: false,
+      turnCount: 0,
+    };
+    isolated.phase = 'battle';
+    isolated.wave = avgLvl;
+    setShowHallOfFame(false);
+    setArenaRun(isolated);
+    setArenaEvents([]);
+    setArenaForcedSwitch(false);
+    arenaOutcomeRef.current = null;
+    setScreen('arena');
+  };
+
+  const handleArenaBattleAction = (action: BattleAction) => {
+    if (!arenaRun || arenaEvents.length > 0) return;
+    const cloned = structuredClone(arenaRun);
+    const result = resolveBattleTurn(cloned, action);
+    setArenaRun(cloned);
+    setArenaForcedSwitch(result.requiresForcedSwitch);
+    arenaOutcomeRef.current = result.battleEnded;
+    setArenaEvents(result.events);
+  };
+
+  const handleArenaTransform = (tType: TransformationType) => {
+    if (!arenaRun || arenaEvents.length > 0) return;
+    const cloned = structuredClone(arenaRun);
+    const player = cloned.party[cloned.activePartyIndex];
+    if (!player) return;
+    const res = activateTransformation(cloned, player, tType, 'player');
+    if (res.ok) {
+      setArenaRun(cloned);
+      setArenaEvents(res.events);
+    }
+  };
+
+  const handleArenaEventsFinished = () => {
+    setArenaEvents([]);
+    const outcome = arenaOutcomeRef.current;
+    arenaOutcomeRef.current = null;
+    if (!outcome || !arenaRun) return;
+    if (outcome === 'victory' && arenaRun.curatedChallengeId) {
+      const ch = CURATED_ECHO_CHALLENGES.find((c) => c.id === arenaRun.curatedChallengeId);
+      if (ch) {
+        setMeta((prev) => {
+          const done = prev.completedCuratedChallenges ?? [];
+          if (done.includes(ch.id)) return prev;
+          return {
+            ...prev,
+            completedCuratedChallenges: [...done, ch.id],
+            vouchers: prev.vouchers + ch.rewardVouchers,
+            metaShards: (prev.metaShards ?? 0) + ch.rewardShards,
+          };
+        });
+      }
+    }
+    setArenaRun((cur) => (cur ? { ...cur, phase: outcome === 'victory' ? 'victory' : 'gameover' } : null));
   };
 
   const handleCancelEvolve = () => {
@@ -1481,7 +1762,67 @@ export const App: React.FC = () => {
           onUpdateMeta={setMeta}
           onStartRun={handleStartNewRun}
           onBack={() => setScreen('title')}
+          coopPartnerDraft={coopPartnerDraft}
+          onCoopDraftChange={(speciesIds, totalCost) => {
+            mpTransportRef.current?.send({
+              kind: 'COOP_DRAFT_SYNC',
+              role: mpRoleRef.current,
+              speciesIds,
+              totalCost,
+              ready: false,
+            });
+          }}
         />
+      )}
+
+      {/* Isolated Echo Arena & Curated Echo Challenge Screen (HYP-207, HYP-210, HYP-211) */}
+      {screen === 'arena' && arenaRun && (
+        arenaRun.phase === 'battle' ? (
+          <BattleScreen
+            run={arenaRun}
+            meta={meta}
+            pendingEvents={arenaEvents}
+            requiresForcedSwitch={arenaForcedSwitch}
+            onAction={handleArenaBattleAction}
+            onTransform={handleArenaTransform}
+            onEventsFinished={handleArenaEventsFinished}
+            onToggleMute={() => updateSettings({ muted: !meta.settings.muted })}
+            onToggleSpeed={() =>
+              updateSettings({
+                battleSpeed:
+                  meta.settings.battleSpeed === 1 ? 2 : meta.settings.battleSpeed === 2 ? 3 : meta.settings.battleSpeed === 3 ? 4 : 1,
+              })
+            }
+            onOpenBackup={() => setShowBackup(true)}
+            onReturnToTitle={() => {
+              setArenaRun(null);
+              setScreen('title');
+            }}
+          />
+        ) : (
+          <div className="h-[100dvh] w-full flex items-center justify-center p-4 bg-slate-950">
+            <div className="w-full max-w-md bg-slate-900 pixel-panel rounded-xl p-6 text-center space-y-4">
+              <Trophy className={`w-12 h-12 mx-auto ${arenaRun.phase === 'victory' ? 'text-amber-400' : 'text-rose-400'}`} />
+              <h1 className="font-pixel-title text-lg text-white">
+                {arenaRun.phase === 'victory' ? 'ECHO ARENA VICTORY!' : 'ECHO ARENA DEFEAT'}
+              </h1>
+              <p className="text-xs text-slate-300">
+                Isolated practice complete. Your active run save and Hall of Fame records were not modified.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setArenaRun(null);
+                  setScreen('title');
+                  setShowHallOfFame(true);
+                }}
+                className="pixel-btn w-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-pixel text-xs rounded-lg py-2.5"
+              >
+                Return to Echo Arena
+              </button>
+            </div>
+          </div>
+        )
       )}
 
       {screen === 'run' && activeRun && (
@@ -1558,6 +1899,7 @@ export const App: React.FC = () => {
               onReroll={handleReroll}
               onTransferItem={handleTransferItem}
               onSelectLead={handleSelectLead}
+              onUpgradeMove={handleUpgradeMove}
               onOpenForge={() => setShowEncyclopedia(true)}
               onSkipToNextWave={() => handleAdvanceWave()}
             />
@@ -1706,7 +2048,14 @@ export const App: React.FC = () => {
       )}
       {showGuide && <GuideModal onClose={() => setShowGuide(false)} />}
       {showAnimations && <AnimationGalleryModal onClose={() => setShowAnimations(false)} />}
-      {showHallOfFame && <HallOfFameModal meta={meta} onClose={() => setShowHallOfFame(false)} />}
+      {showHallOfFame && (
+        <HallOfFameModal
+          meta={meta}
+          onClose={() => setShowHallOfFame(false)}
+          onLaunchEchoArena={handleLaunchEchoArena}
+          onLaunchCuratedChallenge={handleLaunchCuratedChallenge}
+        />
+      )}
       {showMetaTree && (
         <MetaProgressionModal meta={meta} onUpdateMeta={setMeta} onClose={() => setShowMetaTree(false)} />
       )}

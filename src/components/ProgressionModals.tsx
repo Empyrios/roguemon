@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Sparkles, ArrowRight, CheckCircle2, RefreshCw, XCircle } from 'lucide-react';
-import { MoveDef, PendingEvolution, PendingMoveLearn, PokemonInstance } from '../types/pokemon';
+import { EvolutionBranchOption, MoveDef, PendingEvolution, PendingMoveLearn, PokemonInstance } from '../types/pokemon';
 import { getMove } from '../data/moves';
 import { getSpecies } from '../data/species';
 import { getEffectiveTypes } from '../engine/stats';
@@ -101,7 +101,7 @@ export const MoveLearnModal: React.FC<MoveLearnModalProps> = ({
 interface EvolutionModalProps {
   pokemon: PokemonInstance;
   pending: PendingEvolution;
-  onConfirmEvolve: () => void;
+  onConfirmEvolve: (chosenBranch?: EvolutionBranchOption) => void;
   onCancelEvolve: () => void;
 }
 
@@ -112,12 +112,16 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
   onCancelEvolve,
 }) => {
   const [evolved, setEvolved] = useState(false);
+  const [branchIdx, setBranchIdx] = useState(0);
+  const branches = pending.branches && pending.branches.length > 1 ? pending.branches : null;
+  const activeBranch = branches ? branches[branchIdx] ?? branches[0] : undefined;
   const fromSp = getSpecies(pending.fromSpeciesId);
-  const toSp = getSpecies(pending.toSpeciesId);
+  const toSp = getSpecies(activeBranch?.targetSpeciesId ?? pending.toSpeciesId);
 
   // Reset local state whenever the next queued evolution arrives (prevents soft-lock!)
   useEffect(() => {
     setEvolved(false);
+    setBranchIdx(0);
   }, [pending.pokemonUid, pending.fromSpeciesId, pending.toSpeciesId]);
 
   const handleTrigger = () => {
@@ -127,7 +131,7 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
 
   const handleContinue = () => {
     audio.playConfirm();
-    onConfirmEvolve();
+    onConfirmEvolve(activeBranch);
   };
 
   const statDelta = (key: keyof typeof fromSp.baseStats) => toSp.baseStats[key] - fromSp.baseStats[key];
@@ -156,7 +160,7 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
               speciesId={evolved ? toSp.id : fromSp.id}
               shiny={pokemon.shiny}
               shinyTier={pokemon.shinyTier}
-              customFormId={pokemon.customFormId}
+              customFormId={evolved && activeBranch?.customFormId ? activeBranch.customFormId : pokemon.customFormId}
               className="w-28 h-28"
             />
           </motion.div>
@@ -165,8 +169,40 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
         <div className="flex items-center justify-center gap-2 font-pixel text-sm text-white">
           <span>{fromSp.name}</span>
           <ArrowRight className="w-4 h-4 text-amber-400" />
-          <span className="text-emerald-300">{toSp.name}</span>
+          <span className="text-emerald-300">{activeBranch?.label ?? toSp.name}</span>
         </div>
+
+        {/* Branching Custom Evolution Selector (HYP-203) */}
+        {!evolved && branches && (
+          <div className="space-y-1.5 text-left">
+            <div className="font-pixel text-[10px] text-amber-300 uppercase text-center">
+              Choose Evolution Branch ({branches.length} Eligible)
+            </div>
+            <div className="grid grid-cols-1 gap-1.5">
+              {branches.map((br, idx) => (
+                <button
+                  key={`${br.targetSpeciesId}_${br.customFormId ?? 'std'}_${idx}`}
+                  type="button"
+                  onClick={() => {
+                    audio.playBlip();
+                    setBranchIdx(idx);
+                  }}
+                  className={`rounded-lg border-2 p-2 text-left transition ${
+                    branchIdx === idx
+                      ? 'bg-emerald-950/60 border-emerald-400 text-white'
+                      : 'bg-slate-950/70 border-slate-700 text-slate-300 hover:border-slate-500'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-pixel text-[11px]">{br.label}</span>
+                    <span className="text-[10px] text-amber-300">{br.requirement}</span>
+                  </div>
+                  {br.bonusDesc && <div className="text-[10px] text-slate-400 mt-0.5">{br.bonusDesc}</div>}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {evolved && (
           <div className="bg-slate-950/80 border border-emerald-500/40 rounded-lg p-2.5 space-y-1.5">

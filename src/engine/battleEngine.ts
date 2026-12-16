@@ -20,7 +20,16 @@ import {
   getTeamSynergySummary,
 } from '../data/relics';
 import { getActiveItemSets, getBiomeTypeModifier } from '../data/contentExpansion';
-import { getCustomFormCombatPassive } from '../data/exceptionalCreatures';
+import {
+  evaluateRunAwakening,
+  FORGOTTEN_ABILITIES,
+  getBranchingEvolutions,
+  getCustomFormCombatPassive,
+  getInheritedTraitIdForEnemy,
+  INHERITED_TRAITS,
+  inheritDefeatedTrait,
+} from '../data/exceptionalCreatures';
+import { ASYMMETRIC_COOP_ROLES } from './qolAndPresets';
 import { DARK_BIOMES } from '../data/biomes';
 import { revertTransformationOnFaint, tickBattleTransformation } from './transformationEngine';
 import { SeededRng } from './prng';
@@ -50,6 +59,7 @@ export interface TurnResolutionResult {
   caughtShiny?: boolean;
   candiesAwarded?: number;
   goldEarned?: number;
+  unlockedInheritedTraitId?: string;
 }
 
 const PUNCH_MOVES = new Set([
@@ -732,8 +742,49 @@ function executeSingleAttack(
       const defFormPassive = getCustomFormCombatPassive(defender.customFormId);
       const formCombatMult = atkFormPassive.offenseMult * defFormPassive.defenseMult;
 
+      // Forgotten Abilities (HYP-212), Awakened Passives (HYP-214), Inherited Traits (HYP-218), Asymmetric Role (HYP-228)
+      const atkAncient = attacker.ancientAbilityId ? FORGOTTEN_ABILITIES[attacker.ancientAbilityId] : undefined;
+      const defAncient = defender.ancientAbilityId ? FORGOTTEN_ABILITIES[defender.ancientAbilityId] : undefined;
+      const ancientAtkMult = atkAncient?.offenseMult ?? 1;
+      const ancientDefMult =
+        defAncient && (defAncient.id !== 'fossil_carapace' || defender.hp / Math.max(1, defender.maxHp) > 0.5)
+          ? defAncient.defenseMult
+          : 1;
+      const atkAwakenedMult =
+        attacker.awakenedPassiveId === 'giant_slayer' && (defender.isBoss || state.encounter.type === 'trainer')
+          ? 1.15
+          : attacker.awakenedPassiveId === 'executioner_focus'
+            ? 1.12
+            : 1;
+      const defAwakenedMult =
+        defender.awakenedPassiveId === 'unbreakable_will' && defender.hp / Math.max(1, defender.maxHp) < 0.5
+          ? 0.85
+          : 1;
+      const atkInherited = attacker.inheritedTraitId ? INHERITED_TRAITS[attacker.inheritedTraitId] : undefined;
+      const defInherited = defender.inheritedTraitId ? INHERITED_TRAITS[defender.inheritedTraitId] : undefined;
+      const traitMult =
+        ancientAtkMult *
+        ancientDefMult *
+        atkAwakenedMult *
+        defAwakenedMult *
+        (atkInherited?.offenseMult ?? 1) *
+        (defInherited?.defenseMult ?? 1);
+      const asymRoleMult =
+        attackerSide === 'player' && state.playerMode === 'coop' && state.asymmetricRole === 'vanguard'
+          ? ASYMMETRIC_COOP_ROLES.vanguard.offenseMult
+          : 1;
+
       if (attackerSide === 'player') {
-        let mult = synergy.offenseMultiplier * (metaB?.offenseMult ?? 1) * glassMult * biomeMult * atkSetMult * defSetMult * formCombatMult;
+        let mult =
+          synergy.offenseMultiplier *
+          (metaB?.offenseMult ?? 1) *
+          glassMult *
+          biomeMult *
+          atkSetMult *
+          defSetMult *
+          formCombatMult *
+          traitMult *
+          asymRoleMult;
         if (defender.isBoss || state.encounter.type === 'trainer') {
           mult *= synergy.bossDamageMultiplier * (metaB?.bossMult ?? 1);
         }
@@ -746,7 +797,14 @@ function executeSingleAttack(
         }
         res.damage = Math.max(1, Math.round(res.damage * mult));
       } else {
-        const defMult = synergy.damageTakenMultiplier * (metaB?.defenseMult ?? 1) * glassMult * biomeMult * atkSetMult * defSetMult;
+        const defMult =
+          synergy.damageTakenMultiplier *
+          (metaB?.defenseMult ?? 1) *
+          glassMult *
+          biomeMult *
+          atkSetMult *
+          defSetMult *
+          traitMult;
         res.damage = Math.max(1, Math.round(res.damage * defMult));
       }
     }
@@ -861,6 +919,78 @@ function executeSingleAttack(
     }
 
     checkHeldBerries(defender, defenderSide, events);
+
+    // Track Low-HP Survival Awakening milestone for player Pokémon (HYP-214)
+    if (defenderSide === 'player' && defender.hp > 0 && defender.hp / Math.max(1, defender.maxHp) <= 0.25) {
+      defender.runMilestones = {
+        kos: defender.runMilestones?.kos ?? 0,
+        bossKos: defender.runMilestones?.bossKos ?? 0,
+        superEffectiveKos: defender.runMilestones?.superEffectiveKos ?? 0,
+        lowHpSurvivals: (defender.runMilestones?.lowHpSurvivals ?? 0) + 1,
+      };
+      const aw = evaluateRunAwakening(defender);
+      if (aw) {
+        events.push({ type: 'AWAKENED', pokemonUid: defender.uid, name: defName, passiveName: aw.name, description: aw.description });
+        events.push({ type: 'MESSAGE', text: `⚡ ${defName} AWAKENED ${aw.name}! (${aw.description})` });
+      }
+    }
+  }
+
+  // Move Customisation Upgrades (HYP-208): Echo Strike (+1 hit), Vital Siphon (20% drain), Arc Cleave (shield/splash)
+  if (totalDamageDealt > 0 && moveSlot.upgrade) {
+    if (moveSlot.upgrade.kind === 'multi_strike' && defender.hp > 0) {
+      const bonusDmg = Math.max(1, Math.round(totalDamageDealt * 0.35));
+      defender.hp = Math.max(0, defender.hp - bonusDmg);
+      totalDamageDealt += bonusDmg;
+      hitsLanded += 1;
+      events.push({
+        type: 'DAMAGE',
+        targetSide: defenderSide,
+        targetUid: defender.uid,
+        amount: bonusDmg,
+        newHp: defender.hp,
+        maxHp: defender.maxHp,
+        isCrit: false,
+        effectiveness: lastEffectiveness,
+      });
+      events.push({ type: 'MESSAGE', text: `${atkName}'s Echo Strike landed a bonus hit for ${bonusDmg}!` });
+    } else if (moveSlot.upgrade.kind === 'siphon_heal' && attacker.hp > 0) {
+      const siphonHeal = Math.max(1, Math.floor(totalDamageDealt * 0.2));
+      attacker.hp = Math.min(attacker.maxHp, attacker.hp + siphonHeal);
+      events.push({
+        type: 'HEAL',
+        targetSide: attackerSide,
+        targetUid: attacker.uid,
+        amount: siphonHeal,
+        newHp: attacker.hp,
+        maxHp: attacker.maxHp,
+        reason: 'Vital Siphon',
+      });
+    } else if (moveSlot.upgrade.kind === 'spread_arc' && attackerSide === 'player') {
+      if (defender.isBoss && defender.bossShields && defender.bossShields > 0) {
+        defender.bossShields = Math.max(0, defender.bossShields - 1);
+        events.push({ type: 'MESSAGE', text: `${atkName}'s Arc Cleave pierced an extra Boss Shield!` });
+      } else {
+        const nextFoe = state.encounter.enemies.find((e, idx) => idx !== state.encounter.activeEnemyIndex && e.hp > 0);
+        if (nextFoe) {
+          const splash = Math.max(1, Math.floor(totalDamageDealt * 0.35));
+          nextFoe.hp = Math.max(1, nextFoe.hp - splash);
+          events.push({ type: 'MESSAGE', text: `${atkName}'s Arc Cleave splashed ${splash} DMG to ${getDisplayName(nextFoe)}!` });
+        }
+      }
+    }
+  }
+
+  // Ancient Forgotten Ability trade-off: Primordial Echo recoil on super-effective hits (HYP-212)
+  if (
+    totalDamageDealt > 0 &&
+    lastEffectiveness >= 2 &&
+    attacker.hp > 0 &&
+    attacker.ancientAbilityId === 'primordial_echo'
+  ) {
+    const recoil = Math.max(1, Math.floor(totalDamageDealt * 0.08));
+    attacker.hp = Math.max(1, attacker.hp - recoil);
+    events.push({ type: 'MESSAGE', text: `${atkName} took ${recoil} recoil from Primordial Echo!` });
   }
 
   if (hitsLanded > 1) {
@@ -1148,14 +1278,16 @@ function awardExpOnEnemyFaint(
         }
       }
 
-      // Check evolution threshold
+      // Check evolution threshold (with Branching Custom Evolutions — HYP-203)
       const sp = getSpecies(mon.speciesId);
       if (sp.evolution?.level && mon.level >= sp.evolution.level) {
         if (!state.pendingEvolutions.some((e) => e.pokemonUid === mon.uid)) {
+          const branches = getBranchingEvolutions(mon, state.biomeId, state.bag);
           state.pendingEvolutions.push({
             pokemonUid: mon.uid,
             fromSpeciesId: mon.speciesId,
-            toSpeciesId: sp.evolution.targetId,
+            toSpeciesId: branches[0]?.targetSpeciesId ?? sp.evolution.targetId,
+            branches: branches.length > 1 ? branches : undefined,
           });
         }
       }
@@ -1609,6 +1741,51 @@ function finalizeTurn(
 
     awardExpOnEnemyFaint(state, enemy, events);
 
+    // Individual Run Milestones, Awakening (HYP-214), Bond Surge (HYP-213) & Inherited Traits (HYP-218)
+    let unlockedInheritedTraitId: string | undefined;
+    if (player.hp > 0) {
+      player.runMilestones = {
+        kos: (player.runMilestones?.kos ?? 0) + 1,
+        bossKos: (player.runMilestones?.bossKos ?? 0) + (enemy.isBoss ? 1 : 0),
+        superEffectiveKos: player.runMilestones?.superEffectiveKos ?? 0,
+        lowHpSurvivals: player.runMilestones?.lowHpSurvivals ?? 0,
+      };
+      const aw = evaluateRunAwakening(player);
+      if (aw) {
+        events.push({
+          type: 'AWAKENED',
+          pokemonUid: player.uid,
+          name: getDisplayName(player),
+          passiveName: aw.name,
+          description: aw.description,
+        });
+        events.push({ type: 'MESSAGE', text: `⚡ ${getDisplayName(player)} AWAKENED ${aw.name}! (${aw.description})` });
+      }
+      // Individual within-run Bond progress (distinct from Co-op Partner Bond & Species Mastery)
+      const prevBond = player.bondPoints ?? 0;
+      const nextBond = Math.min(100, prevBond + (enemy.isBoss ? 25 : 15));
+      player.bondPoints = nextBond;
+      if (nextBond >= 100 && !player.bondTransformUnlocked) {
+        player.bondTransformUnlocked = true;
+        events.push({ type: 'BOND_UNLOCKED', pokemonUid: player.uid, name: getDisplayName(player) });
+        events.push({
+          type: 'MESSAGE',
+          text: `💠 ${getDisplayName(player)} reached MAX Run Bond! Bond Surge transformation unlocked!`,
+        });
+      }
+      // Defeating an exceptional enemy (Alpha / Ancient / Perfect / Arceus) grants in-run essence + unlocks permanent Inherited Trait
+      const traitUnlock = getInheritedTraitIdForEnemy(enemy);
+      if (traitUnlock) {
+        unlockedInheritedTraitId = traitUnlock;
+        const bestStat = player.stats.atk >= player.stats.spa ? 'atk' : 'spa';
+        inheritDefeatedTrait(player, bestStat);
+        events.push({
+          type: 'MESSAGE',
+          text: `✨ ${getDisplayName(player)} absorbed exceptional essence (+5% ${bestStat.toUpperCase()}) & unlocked Inherited Trait: ${traitUnlock.replace(/_/g, ' ').toUpperCase()}!`,
+        });
+      }
+    }
+
     // Check if Trainer has another Pokémon
     const nextEnemyIdx = encounter.enemies.findIndex((e) => e.hp > 0);
     if (nextEnemyIdx !== -1) {
@@ -1629,11 +1806,18 @@ function finalizeTurn(
       const midasStacks = state.party.reduce((sum, p) => sum + getHeldItemCount(p, 'enchant_midas_touch'), 0);
       const enemyForm = getCustomForm(enemy.customFormId);
       const formGoldMult = enemyForm?.goldMultiplier ?? 1;
+      const alphaGoldMult = enemy.exceptionalTrait === 'alpha' ? 1.5 : 1;
+      const inheritedGoldMult =
+        player.inheritedTraitId && INHERITED_TRAITS[player.inheritedTraitId]
+          ? INHERITED_TRAITS[player.inheritedTraitId].goldMult
+          : 1;
       const synergy = getTeamSynergySummary(state);
       const goldEarned = Math.floor(
         (baseGold + state.wave * 24) *
           (1 + greedStacks * 0.4 + midasStacks * 0.35) *
           formGoldMult *
+          alphaGoldMult *
+          inheritedGoldMult *
           synergy.goldMultiplier *
           (state.metaBonuses?.goldMult ?? 1)
       );
@@ -1641,7 +1825,7 @@ function finalizeTurn(
       applyPostBattleRelics(state);
       events.push({ type: 'VICTORY', goldEarned });
       state.rngState = rng.state;
-      return { events, battleEnded: 'victory', requiresForcedSwitch: false, goldEarned };
+      return { events, battleEnded: 'victory', requiresForcedSwitch: false, goldEarned, unlockedInheritedTraitId };
     }
   }
 

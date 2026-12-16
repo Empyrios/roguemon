@@ -8,6 +8,8 @@ import { getItem } from '../data/items';
 import { getMove } from '../data/moves';
 import { getCustomForm } from '../data/customForms';
 import { getEffectiveTypes } from '../engine/stats';
+import { explainPokemonInteractionsStructured } from '../engine/qolAndPresets';
+import { EXCEPTIONAL_TRAITS } from '../data/exceptionalCreatures';
 import { getEffectivenessLabel, getTypeEffectiveness } from '../data/typesChart';
 import { SpriteImage } from './SpriteImage';
 import { TypeBadge } from './TypeBadge';
@@ -25,6 +27,9 @@ export const PokemonInspectModal: React.FC<PokemonInspectProps> = ({ pokemon, la
   const ability = getAbility(pokemon.abilityId);
   const passive = getAbility(sp.passiveAbility);
   const nature = NATURES[pokemon.natureId];
+  const isEnemy = Boolean(label && label.toLowerCase().includes('enemy'));
+  const interactions = explainPokemonInteractionsStructured(pokemon, { isEnemy });
+  const traitDef = pokemon.exceptionalTrait ? EXCEPTIONAL_TRAITS[pokemon.exceptionalTrait] : null;
 
   const stageEntries = Object.entries(pokemon.statStages).filter(([, v]) => v !== 0);
 
@@ -190,6 +195,49 @@ export const PokemonInspectModal: React.FC<PokemonInspectProps> = ({ pokemon, la
               })}
             </div>
           )}
+        </div>
+
+        {/* Active Item, Ability & Synergy Interaction Breakdown (HYP-192) */}
+        <div className="bg-slate-950/70 border border-indigo-500/40 rounded p-2.5 space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-pixel text-indigo-300 uppercase">Active Rules &amp; Interactions</span>
+            {traitDef && (
+              <span className="px-1.5 py-0.5 rounded text-[9px] font-pixel bg-amber-950 border border-amber-400 text-amber-200">
+                {traitDef.icon} {traitDef.label}
+              </span>
+            )}
+          </div>
+          {pokemon.bondPoints !== undefined && !isEnemy && (
+            <div className="text-[11px] text-sky-300 flex items-center justify-between bg-sky-950/40 border border-sky-500/30 rounded px-2 py-1">
+              <span>Run Bond: {pokemon.bondPoints}/100</span>
+              <span className="font-pixel text-[9px] text-sky-200">
+                {pokemon.bondTransformUnlocked ? '💠 BOND SURGE READY' : 'Reach 100 for Bond Surge'}
+              </span>
+            </div>
+          )}
+          <div className="space-y-1">
+            {interactions.map((item, idx) => (
+              <div
+                key={`${item.category}_${idx}`}
+                className={`text-[11px] px-2 py-1 rounded border ${
+                  item.active
+                    ? 'bg-slate-900/80 border-emerald-500/30 text-slate-200'
+                    : 'bg-slate-900/40 border-slate-800 text-slate-400'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-white">
+                    <span className={`inline-block w-1.5 h-1.5 rounded-full mr-1.5 ${item.active ? 'bg-emerald-400' : 'bg-slate-500'}`} />
+                    {item.title}
+                  </span>
+                  {item.stackInfo && (
+                    <span className="font-pixel text-[9px] text-amber-300 shrink-0">{item.stackInfo}</span>
+                  )}
+                </div>
+                <div className="text-[10px] text-slate-300 mt-0.5">{item.detail}</div>
+              </div>
+            ))}
+          </div>
         </div>
 
         {/* Known Moves */}

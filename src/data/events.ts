@@ -19,6 +19,9 @@ export type EventOutcomeKind =
   | 'gamble_gold'
   | 'ambush_battle'
   | 'legendary_battle'
+  | 'divine_shrine_battle'
+  | 'ancient_guardian_battle'
+  | 'upgrade_move'
   | 'evolve_or_buff'
   | 'shiny_upgrade'
   | 'nothing';
@@ -41,6 +44,7 @@ export interface RandomEventDef {
   title: string;
   icon: string;
   rarity: EventRarity;
+  minWave?: number; // optional minimum wave gate (e.g. late-game Divine Shrine)
   biomes?: BiomeId[]; // optional biome affinity (undefined = any biome)
   description: string;
   choices: EventChoiceDef[];
@@ -653,6 +657,98 @@ export const RANDOM_EVENTS: RandomEventDef[] = [
     choices: [
       { id: 'tm_moon', label: 'Claim TM: Moonblast', subtext: 'Teach Moonblast (95 PWR Fairy) to lead', outcome: 'give_item', itemId: 'tm_moonblast', resultText: 'Moonlight teaches your lead Moonblast!' },
       { id: 'drink_moon', label: 'Drink Moonwater', subtext: 'Equip Arcane Elixir (+18% SpA, +10% SpD)', outcome: 'give_item', itemId: 'arcane_elixir', resultText: 'Your lead\'s Special stats permanently surged!' },
+    ],
+  },
+  // === EXCEPTIONAL ENCOUNTERS, DIVINE SHRINE (HYP-164, HYP-212) & MOVE FORGE (HYP-208) ===
+  {
+    id: 'divine_shrine_arceus',
+    title: 'Divine Shrine of the Original One',
+    icon: '✨',
+    rarity: 'mythic',
+    minWave: 30,
+    description: 'Golden pillars rise out of starlit mist around an ancient celestial flute. The Creator Pokémon Arceus (#493) descends to judge your party. HIGH RISK: Boss Shields & Ancient Forgotten Ability — but capture is possible!',
+    choices: [
+      {
+        id: 'challenge_arceus',
+        label: 'Sound the Azure Flute (Challenge Arceus)',
+        subtext: 'Boss battle vs Ancient Arceus (#493) — Catchable + Inherited Trait unlock',
+        outcome: 'divine_shrine_battle',
+        resultText: 'A blinding chord rings through eternity — Arceus appears!',
+      },
+      {
+        id: 'bow_leave',
+        label: 'Bow Respectfully & Leave',
+        subtext: 'Safe decline: Gain +150G blessing & restore 35% party HP',
+        outcome: 'give_gold',
+        value: 150,
+        resultText: 'Warm golden light blesses your party as you depart safely (+150G).',
+      },
+    ],
+  },
+  {
+    id: 'ancient_guardian_shrine',
+    title: 'Primordial Guardian Monolith',
+    icon: '🗿',
+    rarity: 'rare',
+    minWave: 15,
+    description: 'Weathered monoliths hum with forgotten power. An Ancient-form guardian bearing a Forgotten Ability awakens nearby.',
+    choices: [
+      {
+        id: 'challenge_ancient',
+        label: 'Challenge Ancient Guardian',
+        subtext: 'Battle a catchable Ancient Form foe with Forgotten Ability',
+        outcome: 'ancient_guardian_battle',
+        resultText: 'The monolith cracks open — an Ancient Guardian steps forth!',
+      },
+      {
+        id: 'study_runes',
+        label: 'Study the Runes & Retreat',
+        subtext: 'Safe decline: Restore 30% party HP',
+        outcome: 'heal_party',
+        value: 30,
+        resultText: 'You copy the ancient glyphs and rest briefly without waking the guardian.',
+      },
+    ],
+  },
+  {
+    id: 'arcane_move_forge',
+    title: 'Arcane Move Forge',
+    icon: '🔮',
+    rarity: 'rare',
+    description: 'A crystalline conduit channels raw technique energy, allowing you to permanently customise one of your lead Pokémon\'s moves.',
+    choices: [
+      {
+        id: 'upg_multi',
+        label: 'Echo Strike (+1 Bonus Hit)',
+        subtext: 'Upgrade lead\'s primary damaging move to strike a 2nd time at 35% power',
+        outcome: 'upgrade_move',
+        itemId: 'multi_strike',
+        resultText: 'Your lead\'s move now resonates with an Echo Strike!',
+      },
+      {
+        id: 'upg_siphon',
+        label: 'Vital Siphon (20% Drain)',
+        subtext: 'Upgrade lead\'s primary damaging move to heal 20% of damage dealt',
+        outcome: 'upgrade_move',
+        itemId: 'siphon_heal',
+        resultText: 'Your lead\'s move now drains vitality on hit!',
+      },
+      {
+        id: 'upg_arc',
+        label: 'Arc Cleave (Shield & Splash)',
+        subtext: 'Upgrade lead\'s primary damaging move to pierce shields & splash 35% to next foe',
+        outcome: 'upgrade_move',
+        itemId: 'spread_arc',
+        resultText: 'Your lead\'s move now cleaves with Arc energy!',
+      },
+      {
+        id: 'upg_pp',
+        label: 'PP Mastery (+4 Max PP)',
+        subtext: 'Boost lead\'s first move Max PP by +4 and refill PP',
+        outcome: 'upgrade_move',
+        itemId: 'pp_boost',
+        resultText: 'Your lead\'s move capacity expanded!',
+      },
     ],
   },
 ];

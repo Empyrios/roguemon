@@ -90,10 +90,17 @@ export interface MoveDef {
   description: string;
 }
 
+export type MoveUpgradeKind = 'pp_boost' | 'multi_strike' | 'siphon_heal' | 'spread_arc';
+
 export interface MoveSlot {
   moveId: string;
   pp: number;
   maxPp: number;
+  upgrade?: {
+    kind: MoveUpgradeKind;
+    level: number;
+    label: string;
+  };
 }
 
 export interface EvolutionDef {
@@ -217,6 +224,19 @@ export interface PokemonInstance {
   isBoss?: boolean;
   bossShields?: number; // current remaining shield segments
   bossMaxShields?: number;
+  // Exceptional creature, Awakening, Bond Transformation & Inherited Trait state (HYP-212..218)
+  exceptionalTrait?: 'alpha' | 'perfect' | 'awakened' | 'ancient';
+  ancientAbilityId?: string;
+  awakenedPassiveId?: string;
+  runMilestones?: {
+    kos: number;
+    bossKos: number;
+    superEffectiveKos: number;
+    lowHpSurvivals: number;
+  };
+  bondPoints?: number; // 0..100 within-run individual bond (HYP-213)
+  bondTransformUnlocked?: boolean;
+  inheritedTraitId?: string;
 }
 
 export type BiomeId =
@@ -317,7 +337,7 @@ export interface LootOption {
   quantity: number;
 }
 
-export type RunMode = 'classic' | 'endless' | 'adventure' | 'coop' | 'versus';
+export type RunMode = 'classic' | 'endless' | 'adventure' | 'coop' | 'versus' | 'boss_rush';
 export type ProgressionMode = 'classic' | 'endless';
 export type PlayerMode = 'solo' | 'coop' | 'versus';
 export type DifficultyId = 'story' | 'standard' | 'veteran' | 'master';
@@ -419,7 +439,8 @@ export type TransformationType =
   | 'z_move'
   | 'primal'
   | 'ultra_burst'
-  | 'species_form';
+  | 'species_form'
+  | 'bond_surge';
 
 export interface ActiveTransformation {
   type: TransformationType;
@@ -545,10 +566,20 @@ export interface PendingMoveLearn {
   moveId: string;
 }
 
+export interface EvolutionBranchOption {
+  targetSpeciesId: number;
+  label: string;
+  requirement: string;
+  consumeItemId?: string;
+  bonusDesc?: string;
+  customFormId?: CustomFormId;
+}
+
 export interface PendingEvolution {
   pokemonUid: string;
   fromSpeciesId: number;
   toSpeciesId: number;
+  branches?: EvolutionBranchOption[];
 }
 
 export interface RunState {
@@ -616,6 +647,20 @@ export interface RunState {
     shinyMult: number;
     shardMult: number;
   };
+  // Boss Rush, Asymmetric Co-op, Curated Echo & Versus Lifecycle state
+  bossRush?: boolean;
+  bossRushMaxActs?: number;
+  asymmetricRole?: 'vanguard' | 'tactician';
+  activeAsymmetricEncounter?: {
+    id: string;
+    title: string;
+    vanguardTask: string;
+    tacticianTask: string;
+    completed: boolean;
+  } | null;
+  curatedChallengeId?: string;
+  versusCompletedCheckpoints?: number[];
+  versusFinalDone?: boolean;
 }
 
 export type EggTier = 'common' | 'rare' | 'epic' | 'legendary' | 'manaphy';
@@ -662,6 +707,9 @@ export interface MetaSave {
   runHistory?: RunHistoryEntry[];
   maxAscensionUnlocked?: number;
   dailyCompletions?: string[];
+  // Inherited Traits from defeated exceptional foes (HYP-218) & Curated Echo completions (HYP-207)
+  inheritedTraits?: string[];
+  completedCuratedChallenges?: string[];
   settings: {
     muted: boolean;
     volume: number;
@@ -739,6 +787,15 @@ export type BattleEvent =
       transformType: TransformationType;
       formName: string;
       auraColor: string;
+    }
+  | { type: 'AWAKENED'; pokemonUid: string; name: string; passiveName: string; description: string }
+  | { type: 'BOND_UNLOCKED'; pokemonUid: string; name: string }
+  | {
+      type: 'EXCEPTIONAL_REVEAL';
+      side: 'enemy';
+      pokemonUid: string;
+      trait: 'alpha' | 'perfect' | 'awakened' | 'ancient';
+      label: string;
     }
   | { type: 'VICTORY'; goldEarned: number }
   | { type: 'DEFEAT' }

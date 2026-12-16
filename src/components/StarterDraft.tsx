@@ -23,6 +23,15 @@ import {
   purchasePassiveUnlock,
 } from '../services/storage';
 import { StarterDraftSelection } from '../engine/runEngine';
+import {
+  COOP_SHARED_STARTER_BUDGET,
+  deletePartyPreset,
+  loadPartyPresets,
+  PartyPreset,
+  savePartyPreset,
+  validateJointCoopDraftBudget,
+  validatePartyPresetForDraft,
+} from '../engine/qolAndPresets';
 import { SpriteImage } from './SpriteImage';
 import { TypeBadge } from './TypeBadge';
 import { audio } from '../services/audio';
@@ -34,6 +43,14 @@ interface StarterDraftProps {
   onUpdateMeta: (meta: MetaSave) => void;
   onStartRun: (selections: StarterDraftSelection[], mode: RunMode, runConfig?: RunConfigOptions) => void;
   onBack: () => void;
+  // Joint Co-op Shared Budget (HYP-225)
+  coopPartnerDraft?: {
+    partnerName: string;
+    speciesIds: number[];
+    totalCost: number;
+    ready: boolean;
+  } | null;
+  onCoopDraftChange?: (speciesIds: number[], totalCost: number) => void;
 }
 
 const MAX_BUDGET = 10;
@@ -45,6 +62,8 @@ export const StarterDraft: React.FC<StarterDraftProps> = ({
   onUpdateMeta,
   onStartRun,
   onBack,
+  coopPartnerDraft = null,
+  onCoopDraftChange,
 }) => {
   const [mode, setMode] = useState<RunMode>(initialMode === 'adventure' ? 'classic' : initialMode);
   const [difficulty, setDifficulty] = useState<DifficultyId>('standard');
@@ -54,6 +73,11 @@ export const StarterDraft: React.FC<StarterDraftProps> = ({
   const [dailyChallenge, setDailyChallenge] = useState(false);
   const [randomizeWilds, setRandomizeWilds] = useState(false);
   const [showRunOptions, setShowRunOptions] = useState(false);
+  // Party Presets state (HYP-199)
+  const [showPresets, setShowPresets] = useState(false);
+  const [presets, setPresets] = useState<PartyPreset[]>(() => loadPartyPresets());
+  const [presetName, setPresetName] = useState('');
+  const [presetNotice, setPresetNotice] = useState<string | null>(null);
   const dailyInfo = useMemo(() => getDailyChallengeInfo(), []);
   const maxAsc = meta.maxAscensionUnlocked ?? 0;
   const canCorrupt = meta.classicClears >= 1;
@@ -63,9 +87,12 @@ export const StarterDraft: React.FC<StarterDraftProps> = ({
   const [focusedId, setFocusedId] = useState<number>(1);
   const [team, setTeam] = useState<StarterDraftSelection[]>([]);
 
-  // Per-species customization state (shinyTier 0..3, nature, ability, gender)
+  // Per-species customization state (shinyTier 0..3, nature, ability, gender, inheritedTraitId)
   const [customs, setCustoms] = useState<
-    Record<number, { shiny: boolean; shinyTier: ShinyTier; natureId: string; abilityId: string; gender: Gender }>
+    Record<
+      number,
+      { shiny: boolean; shinyTier: ShinyTier; natureId: string; abilityId: string; gender: Gender; inheritedTraitId?: string }
+    >
   >({});
 
   useKeyboardNav({
@@ -97,7 +124,7 @@ export const StarterDraft: React.FC<StarterDraftProps> = ({
 
   const updateCustom = (
     speciesId: number,
-    patch: Partial<{ shiny: boolean; shinyTier: ShinyTier; natureId: string; abilityId: string; gender: Gender }>
+    patch: Partial<{ shiny: boolean; shinyTier: ShinyTier; natureId: string; abilityId: string; gender: Gender; inheritedTraitId?: string }>
   ) => {
     const next = { ...getCustom(speciesId), ...patch };
     setCustoms((prev) => ({ ...prev, [speciesId]: next }));
@@ -115,6 +142,28 @@ export const StarterDraft: React.FC<StarterDraftProps> = ({
       ),
     [team, meta.starters]
   );
+
+  // Joint Co-op Shared Budget (HYP-225): 16 pts total across both players; solo/versus remain 10 pts
+  const isJointCoop = mode === 'coop' && coopPartnerDraft !== null;
+  const partnerSpent = isJointCoop ? coopPartnerDraft.totalCost : 0;
+  const partnerSpeciesSet = useMemo(
+    () => new Set(isJointCoop ? coopPartnerDraft.speciesIds : []),
+    [isJointCoop, coopPartnerDraft]
+  );
+  const effectiveMaxBudget = isJointCoop ? Math.max(0, COOP_SHARED_STARTER_BUDGET - partnerSpent) : MAX_BUDGET;
+  const jointCheck = validateJointCoopDraftBudget(spentPoints, partnerSpent);
+
+  const notifyCoopTeam = (nextTeam: StarterDraftSelection[]) => {
+    if (!onCoopDraftChange) return;
+    const cost = nextTeam.reduce(
+      (sum, s) => sum + getEffectiveStarterCost(s.speciesId, meta.starters[s.speciesId]),
+      0
+    );
+    onCoopDraftChange(
+      nextTeam.map((s) => s.speciesId),
+      cost
+    );
+  };
 
   const filteredSpecies = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -144,18 +193,25 @@ export const StarterDraft: React.FC<StarterDraftProps> = ({
     const exists = team.some((t) => t.speciesId === speciesId);
     if (exists) {
       audio.playCancel();
-      setTeam((prev) => prev.filter((t) => t.speciesId !== speciesId));
+      const next = team.filter((t) => t.speciesId !== speciesId);
+      setTeam(next);
+      notifyCoopTeam(next);
+      return;
+    }
+    if (partnerSpeciesSet.has(speciesId)) {
+      audio.playCancel();
+      setPresetNotice(`${getSpecies(speciesId).name} is already drafted by ${coopPartnerDraft?.partnerName ?? 'Partner'}!`);
       return;
     }
     const cost = getEffectiveStarterCost(speciesId, unlock);
-    if (team.length >= MAX_PARTY || spentPoints + cost > MAX_BUDGET) {
+    if (team.length >= MAX_PARTY || spentPoints + cost > effectiveMaxBudget) {
       audio.playCancel();
       return;
     }
     const c = getCustom(speciesId);
     audio.playConfirm();
-    setTeam((prev) => [
-      ...prev,
+    const next: StarterDraftSelection[] = [
+      ...team,
       {
         speciesId,
         shiny: c.shinyTier > 0,
@@ -164,8 +220,59 @@ export const StarterDraft: React.FC<StarterDraftProps> = ({
         abilityId: c.abilityId,
         gender: c.gender,
         passiveUnlocked: unlock.passiveUnlocked,
+        inheritedTraitId: c.inheritedTraitId,
       },
-    ]);
+    ];
+    setTeam(next);
+    notifyCoopTeam(next);
+  };
+
+  const handleSavePreset = () => {
+    if (team.length === 0) return;
+    audio.playConfirm();
+    const next = savePartyPreset(presetName || `Squad ${presets.length + 1}`, team.map((t) => t.speciesId));
+    setPresets(next);
+    setPresetName('');
+    setPresetNotice(`Saved preset "${next[0]?.name ?? 'Squad'}" (${team.length} Pokémon).`);
+  };
+
+  const handleLoadPreset = (preset: PartyPreset) => {
+    const res = validatePartyPresetForDraft(
+      preset,
+      meta.starters,
+      (id) => getEffectiveStarterCost(id, meta.starters[id]),
+      effectiveMaxBudget,
+      Array.from(partnerSpeciesSet)
+    );
+    const nextTeam: StarterDraftSelection[] = res.validSpeciesIds.map((speciesId) => {
+      const unlock = meta.starters[speciesId];
+      const c = getCustom(speciesId);
+      return {
+        speciesId,
+        shiny: c.shinyTier > 0,
+        shinyTier: c.shinyTier,
+        natureId: c.natureId,
+        abilityId: c.abilityId,
+        gender: c.gender,
+        passiveUnlocked: Boolean(unlock?.passiveUnlocked),
+        inheritedTraitId: c.inheritedTraitId,
+      };
+    });
+    setTeam(nextTeam);
+    notifyCoopTeam(nextTeam);
+    if (res.warnings.length > 0) {
+      setPresetNotice(`Loaded "${preset.name}" with adjustments: ${res.warnings.join(' ')}`);
+    } else {
+      audio.playConfirm();
+      setPresetNotice(`Loaded preset "${preset.name}" (${nextTeam.length} Pokémon, ${res.totalCost} pts).`);
+    }
+  };
+
+  const handleDeletePreset = (presetId: string) => {
+    audio.playCancel();
+    const next = deletePartyPreset(presetId);
+    setPresets(next);
+    setPresetNotice('Preset deleted.');
   };
 
   const handleReduceCost = () => {
@@ -210,24 +317,62 @@ export const StarterDraft: React.FC<StarterDraftProps> = ({
           <div>
             <h1 className="font-pixel text-sm sm:text-base text-white">STARTER DRAFT</h1>
             <div className="text-[11px] text-slate-400">
-              Budget: <strong className={spentPoints === MAX_BUDGET ? 'text-amber-300' : 'text-emerald-400'}>{spentPoints}/{MAX_BUDGET} pts</strong> · Team {team.length}/{MAX_PARTY}
+              {isJointCoop ? (
+                <>
+                  Shared Co-op Budget:{' '}
+                  <strong className={!jointCheck.ok ? 'text-rose-400' : jointCheck.remaining === 0 ? 'text-amber-300' : 'text-emerald-400'}>
+                    {spentPoints + partnerSpent}/{COOP_SHARED_STARTER_BUDGET} pts
+                  </strong>{' '}
+                  (You {spentPoints} + {coopPartnerDraft?.partnerName} {partnerSpent})
+                </>
+              ) : (
+                <>
+                  Budget: <strong className={spentPoints === MAX_BUDGET ? 'text-amber-300' : 'text-emerald-400'}>{spentPoints}/{MAX_BUDGET} pts</strong> · Team {team.length}/{MAX_PARTY}
+                </>
+              )}
             </div>
           </div>
         </div>
 
         {/* Mode Toggle (locked badge when in 2P Co-op / Versus multiplayer session) */}
         {mode === 'coop' || mode === 'versus' ? (
-          <div
-            className={`px-3 py-1.5 rounded border-2 font-pixel text-[10px] uppercase ${
-              mode === 'coop'
-                ? 'bg-emerald-950/80 border-emerald-400 text-emerald-200'
-                : 'bg-rose-950/80 border-rose-400 text-rose-200'
-            }`}
-          >
-            {mode === 'coop' ? '2P Online Co-op' : '2P Versus Roguelite'}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                audio.playBlip();
+                setShowPresets((v) => !v);
+              }}
+              className={`px-2 py-1.5 rounded border font-pixel text-[9px] uppercase ${
+                showPresets ? 'bg-amber-500 text-slate-950 border-amber-200' : 'bg-slate-900 border-slate-700 text-slate-300'
+              }`}
+            >
+              Presets ({presets.length})
+            </button>
+            <div
+              className={`px-3 py-1.5 rounded border-2 font-pixel text-[10px] uppercase ${
+                mode === 'coop'
+                  ? 'bg-emerald-950/80 border-emerald-400 text-emerald-200'
+                  : 'bg-rose-950/80 border-rose-400 text-rose-200'
+              }`}
+            >
+              {mode === 'coop' ? '2P Online Co-op' : '2P Versus Roguelite'}
+            </div>
           </div>
         ) : (
           <div className="flex items-center gap-1.5 flex-wrap justify-end">
+            <button
+              type="button"
+              onClick={() => {
+                audio.playBlip();
+                setShowPresets((v) => !v);
+              }}
+              className={`px-2 py-1.5 rounded border font-pixel text-[9px] uppercase ${
+                showPresets ? 'bg-amber-500 text-slate-950 border-amber-200' : 'bg-slate-900 border-slate-700 text-slate-300'
+              }`}
+            >
+              Presets ({presets.length})
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -243,28 +388,107 @@ export const StarterDraft: React.FC<StarterDraftProps> = ({
               Options {dailyChallenge ? '· DAILY' : difficulty !== 'standard' ? `· ${difficulty}` : ''}
             </button>
             <div className="flex items-center gap-1 bg-slate-950 p-1 rounded border border-slate-800">
-              {(['classic', 'endless'] as const).map((m) => (
+              {(['classic', 'endless', 'boss_rush'] as const).map((m) => (
                 <button
                   key={m}
                   onClick={() => {
                     audio.playBlip();
                     setMode(m);
                   }}
-                  className={`px-2.5 py-1.5 rounded font-pixel text-[10px] uppercase ${
+                  className={`px-2 py-1.5 rounded font-pixel text-[9px] sm:text-[10px] uppercase ${
                     mode === m
                       ? m === 'classic'
                         ? 'bg-amber-500 text-slate-950'
-                        : 'bg-fuchsia-500 text-slate-950'
+                        : m === 'endless'
+                          ? 'bg-fuchsia-500 text-slate-950'
+                          : 'bg-rose-500 text-white'
                       : 'text-slate-400 hover:text-white'
                   }`}
                 >
-                  {m === 'classic' ? 'Classic · 200W Map' : 'Endless · ∞ Map'}
+                  {m === 'classic' ? 'Classic · 200W' : m === 'endless' ? 'Endless · ∞' : 'Boss Rush · 3-Act'}
                 </button>
               ))}
             </div>
           </div>
         )}
       </div>
+
+      {/* Collapsible Party Presets Drawer (HYP-199) */}
+      {showPresets && (
+        <div className="px-3 py-2.5 bg-slate-950 border-b border-amber-500/40 space-y-2 shrink-0 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-pixel text-[10px] text-amber-300 uppercase">Party Presets:</span>
+            <input
+              type="text"
+              value={presetName}
+              onChange={(e) => setPresetName(e.target.value)}
+              placeholder="Preset name (e.g. Fire Core)..."
+              maxLength={24}
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white w-48"
+            />
+            <button
+              type="button"
+              disabled={team.length === 0}
+              onClick={handleSavePreset}
+              className="px-2.5 py-1 rounded bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-950 font-pixel text-[10px]"
+            >
+              Save Current Team
+            </button>
+          </div>
+          {presetNotice && (
+            <div className="text-[11px] text-amber-200 bg-amber-950/50 border border-amber-500/40 rounded px-2 py-1">
+              {presetNotice}
+            </div>
+          )}
+          {presets.length === 0 ? (
+            <div className="text-[11px] text-slate-500 italic">No saved presets yet. Draft starters and click Save Current Team.</div>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {presets.map((p) => (
+                <div
+                  key={p.id}
+                  className="flex items-center gap-1.5 bg-slate-900 border border-slate-700 rounded px-2 py-1"
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleLoadPreset(p)}
+                    className="text-left hover:text-amber-300"
+                    title="Load & validate preset"
+                  >
+                    <span className="font-pixel text-[10px] text-white">{p.name}</span>
+                    <span className="text-[10px] text-slate-400 ml-1.5">
+                      ({p.speciesIds.map((id) => getSpecies(id).name).join(', ')})
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeletePreset(p.id)}
+                    aria-label={`Delete preset ${p.name}`}
+                    className="text-rose-400 hover:text-rose-300 px-1"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Partner Draft Banner in Joint Co-op (HYP-225) */}
+      {isJointCoop && coopPartnerDraft && (
+        <div className="px-3 py-1.5 bg-emerald-950/60 border-b border-emerald-500/40 flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0">
+          <div className="text-emerald-200">
+            <strong>{coopPartnerDraft.partnerName}</strong> drafted ({coopPartnerDraft.totalCost} pts):{' '}
+            {coopPartnerDraft.speciesIds.length === 0
+              ? 'Selecting...'
+              : coopPartnerDraft.speciesIds.map((id) => getSpecies(id).name).join(', ')}
+          </div>
+          <div className="font-pixel text-[10px] text-amber-300">
+            Remaining Shared Budget: {jointCheck.remaining} / {COOP_SHARED_STARTER_BUDGET} pts
+          </div>
+        </div>
+      )}
 
       {/* Collapsible Run Modifiers Bar (Difficulty, Ascension, Daily, Challenge Mods, Randomiser, Corrupted World) */}
       {showRunOptions && (
@@ -421,7 +645,7 @@ export const StarterDraft: React.FC<StarterDraftProps> = ({
               const cost = getEffectiveStarterCost(sp.id, unlock);
               const inTeam = team.some((t) => t.speciesId === sp.id);
               const focused = focusedId === sp.id;
-              const canAfford = spentPoints + cost <= MAX_BUDGET && team.length < MAX_PARTY;
+              const canAfford = spentPoints + cost <= effectiveMaxBudget && team.length < MAX_PARTY && !partnerSpeciesSet.has(sp.id);
 
               return (
                 <button
@@ -500,7 +724,12 @@ export const StarterDraft: React.FC<StarterDraftProps> = ({
               {/* Add / Remove Button */}
               <button
                 onClick={() => handleToggleTeam(focusedId)}
-                disabled={!isFocusedInTeam && (spentPoints + focusedCost > MAX_BUDGET || team.length >= MAX_PARTY)}
+                disabled={
+                  !isFocusedInTeam &&
+                  (spentPoints + focusedCost > effectiveMaxBudget ||
+                    team.length >= MAX_PARTY ||
+                    partnerSpeciesSet.has(focusedId))
+                }
                 className={`pixel-btn w-full flex items-center justify-center gap-2 font-pixel text-xs rounded border-2 ${
                   isFocusedInTeam
                     ? 'bg-rose-600 hover:bg-rose-500 text-white border-rose-300'
@@ -586,6 +815,29 @@ export const StarterDraft: React.FC<StarterDraftProps> = ({
                 </button>
               </div>
 
+              {/* Inherited Trait Equip (HYP-218) */}
+              {(meta.inheritedTraits?.length ?? 0) > 0 && (
+                <div className="border-t border-slate-800 pt-2">
+                  <label className="block text-[10px] font-pixel text-purple-300 uppercase mb-1">
+                    Inherited Trait (1 max · +10% bonus / -5% trade-off)
+                  </label>
+                  <select
+                    value={focusedCustom.inheritedTraitId ?? ''}
+                    onChange={(e) =>
+                      updateCustom(focusedId, { inheritedTraitId: e.target.value || undefined })
+                    }
+                    className="w-full bg-slate-950 border border-purple-500/50 rounded px-2 py-1.5 text-xs text-white"
+                  >
+                    <option value="">None (Standard)</option>
+                    {(meta.inheritedTraits ?? []).map((tId) => (
+                      <option key={tId} value={tId}>
+                        {tId.replace(/_/g, ' ').toUpperCase()}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               {/* Species Candy Meta-Upgrades */}
               <div className="space-y-1.5 border-t border-slate-800 pt-2">
                 <div className="text-[10px] font-pixel text-amber-300 uppercase">Species Candy Upgrades</div>
@@ -650,7 +902,7 @@ export const StarterDraft: React.FC<StarterDraftProps> = ({
         </div>
 
         <button
-          disabled={team.length === 0}
+          disabled={team.length === 0 || (isJointCoop && !jointCheck.ok)}
           onClick={() => {
             audio.playConfirm();
             const mergedMods = dailyChallenge && !modifiers.includes(dailyInfo.modifier)
