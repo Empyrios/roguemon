@@ -35,6 +35,8 @@ import { getCustomShinyStyle } from '../data/sprites';
 import { TRANSFORM_LABELS } from '../data/transformations';
 import { getAvailableTransformations } from '../engine/transformationEngine';
 import { getEffectivenessLabel, getTypeEffectiveness, TYPE_COLORS } from '../data/typesChart';
+import { estimateMoveDamageRange } from '../engine/battleEngine';
+import { BIOME_MODIFIERS } from '../data/contentExpansion';
 import { expForLevel, getEffectiveTypes } from '../engine/stats';
 import { SpriteImage } from './SpriteImage';
 import { TypeBadge } from './TypeBadge';
@@ -183,6 +185,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
 }) => {
   const [tab, setTab] = useState<BattleMenuTab>('fight');
   const [selectedMoveIdx, setSelectedMoveIdx] = useState(0);
+  const [autoBattle, setAutoBattle] = useState(false);
   const [pauseOpen, setPauseOpen] = useState(false);
   const [inspectMon, setInspectMon] = useState<{ mon: PokemonInstance; label: string } | null>(null);
   const [inspectMove, setInspectMove] = useState<{ move: MoveDef; pp: number; maxPp: number } | null>(null);
@@ -229,10 +232,35 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
   // Force switch tab if active Pokémon fainted
   useEffect(() => {
     if (requiresForcedSwitch && !isAnimating) {
+      setAutoBattle(false);
       setTab('party');
       setLogText(`Choose your next Pokémon!`);
     }
   }, [requiresForcedSwitch, isAnimating]);
+
+  // Optional Auto-Battle for trivial wild encounters (HYP-196): pauses automatically on Boss/Trainer/low HP
+  useEffect(() => {
+    if (!autoBattle || isAnimating || requiresForcedSwitch || pauseOpen || pendingEvents.length > 0) return;
+    if (run.encounter.type !== 'wild' || player.hp / Math.max(1, player.maxHp) < 0.3) {
+      setAutoBattle(false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      let bestIdx = 0;
+      let bestMax = -1;
+      player.moves.forEach((slot, idx) => {
+        if (slot.pp <= 0) return;
+        const est = estimateMoveDamageRange(player, enemy, getMove(slot.moveId), run.biomeId);
+        const score = est ? est.max : 1;
+        if (score > bestMax) {
+          bestMax = score;
+          bestIdx = idx;
+        }
+      });
+      onAction({ type: 'MOVE', moveIndex: bestIdx });
+    }, 280);
+    return () => clearTimeout(timer);
+  }, [autoBattle, isAnimating, requiresForcedSwitch, pauseOpen, pendingEvents.length, run.wave, player.hp, enemy.hp]);
 
   // Set opening wave message when idle and empty
   useEffect(() => {
@@ -563,6 +591,23 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {run.encounter.type === 'wild' && (
+            <button
+              type="button"
+              onClick={() => {
+                audio.playBlip();
+                setAutoBattle((v) => !v);
+              }}
+              className={`min-h-[38px] px-2 rounded border font-pixel text-[10px] ${
+                autoBattle
+                  ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200 animate-pulse'
+                  : 'bg-slate-800 border-slate-700 text-slate-300'
+              }`}
+              title="Toggle Auto-Battle for trivial wild encounters (pauses on low HP / Boss)"
+            >
+              AUTO
+            </button>
+          )}
           <button
             onClick={() => {
               audio.unlock();
@@ -1058,6 +1103,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                   const eff =
                     def.category !== 'status' ? getTypeEffectiveness(def.type, enemyTypes) : null;
                   const effBadge = eff !== null ? getEffectivenessLabel(eff) : null;
+                  const dmgPreview = estimateMoveDamageRange(player, enemy, def, run.biomeId);
                   const isSelected = idx === selectedMoveIdx;
 
                   return (
@@ -1077,8 +1123,16 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                         }}
                         className="pixel-btn w-full h-full p-2.5 pr-8 text-left flex flex-col justify-between gap-1 hover:bg-slate-800/80 disabled:opacity-40"
                       >
-                        <div className="font-pixel text-xs text-white leading-tight truncate">
-                          {def.name}
+                        <div className="font-pixel text-xs text-white leading-tight truncate flex items-center justify-between gap-1">
+                          <span className="truncate">{def.name}</span>
+                          {dmgPreview && dmgPreview.max > 0 && (
+                            <span
+                              className="text-[9px] font-mono text-amber-300 shrink-0"
+                              title={`Estimated damage (${BIOME_MODIFIERS[run.biomeId]?.name ?? ''})`}
+                            >
+                              ~{dmgPreview.min}-{dmgPreview.max}
+                            </span>
+                          )}
                         </div>
                         <div className="flex items-center justify-between gap-1 flex-wrap">
                           <TypeBadge type={def.type} />
