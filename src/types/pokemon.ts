@@ -456,7 +456,25 @@ export type MapNodeType =
   | 'mystery'
   | 'secret'
   | 'rival'
-  | 'biome_fork';
+  | 'biome_fork'
+  | 'rest_camp'
+  | 'black_market'
+  | 'ancient_vault'
+  | 'observatory'
+  | 'auction_house'
+  | 'battle_arena'
+  | 'research_facility';
+
+export interface RunQuestState {
+  id: string;
+  title: string;
+  description: string;
+  targetCount: number;
+  progress: number;
+  rewardGold: number;
+  rewardRelicId?: string;
+  completed: boolean;
+}
 
 export interface AdventureMapNode {
   id: string;
@@ -585,6 +603,9 @@ export interface RunState {
   participantsThisBattle?: string[];
   // v1.3.0 Meta & Replayability options
   runConfig?: RunConfigOptions;
+  activeQuest?: RunQuestState | null;
+  treasureCluesFound?: number;
+  wanderingCompanionUid?: string | null;
   metaBonuses?: {
     offenseMult: number;
     defenseMult: number;

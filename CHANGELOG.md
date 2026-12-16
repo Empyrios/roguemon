@@ -1,5 +1,11 @@
 # Roguemon Changelog
 
+## [1.6.0] — 2026-12-16
+### Adventure Map Expansion, Fantasy Redesign & Run Quests (HYP-152, 154..156, 173, 175..179, 217, 219..223)
+- **7 New Adventure Map Landmark Encounters**: Added **Rest Camp** (`HYP-177`), **Black Market** (`HYP-217`), **Ancient Vault** (`HYP-219`), **Observatory** (`HYP-220`), **Auction House** (`HYP-221`), **Battle Arena** (`HYP-222`), and **Research Facility** (`HYP-223`) across `mapGenerator.ts`, `mapEncounters.ts`, and `App.tsx`.
+- **Illustrated Fantasy Adventure Map (`HYP-156`)**: Warm cartographic parchment glow, compass watermark styling, and live Quest progress strip in `AdventureMapScreen.tsx`.
+- **Multi-Biome Run Quests & Treasure Clue Trails (`HYP-173`, `HYP-176`, `HYP-179`)**: Seeded run-exclusive quests awarding Gold & Team Relics on completion plus 3-clue Observatory treasure trails.
+
 ## [1.5.0] — 2026-12-16
 ### Co-op Expansion (HYP-180..184, HYP-224, HYP-226, HYP-230, HYP-231)
 - **Co-op Combo Strikes & Partner Bonds (`HYP-181`, `HYP-224`)**: Synchronizing attacks on the same target triggers a **CO-OP COMBO STRIKE** (+18% to +34% damage scaling with Partner Bond level).
