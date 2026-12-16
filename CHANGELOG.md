@@ -1,5 +1,12 @@
 # Roguemon Changelog
 
+## [1.5.0] — 2026-12-16
+### Co-op Expansion (HYP-180..184, HYP-224, HYP-226, HYP-230, HYP-231)
+- **Co-op Combo Strikes & Partner Bonds (`HYP-181`, `HYP-224`)**: Synchronizing attacks on the same target triggers a **CO-OP COMBO STRIKE** (+18% to +34% damage scaling with Partner Bond level).
+- **Co-op Partner Rescue & Emergency Pokémon Lending (`HYP-180`, `HYP-230`)**: New `RESCUE` Co-op turn action revives a downed partner's lead at 40% HP; `lendEmergencyPokemon` transfers healthy reserve Pokémon between partners.
+- **Co-op Support Aura & Gold Sharing (`HYP-183`, `HYP-184`, `HYP-226`)**: Healing moves share 20% restoration with your partner's active Pokémon; `shareGoldWithPartner` transfers Gold while building Partner Bond XP.
+- **Co-op Coordinated Challenge Objectives (`HYP-182`, `HYP-231`)**: Raid & Wild Co-op encounters feature live coordinated objectives awarding a +250G bonus to both players upon completion.
+
 ## [1.4.0] — 2026-12-16
 ### Deep Content, Item Forge, Boss Phases & Battle QoL (HYP-146, 149, 158, 165, 167, 170, 171, 193, 194, 196, 198, 205, 206)
 - **8-Tier Standardised Item Rarities, Cursed Items, Set Bonuses & Divine Pacts (`HYP-158`, `HYP-165`, `HYP-170`, `HYP-205`)**: Standardised 8-tier rarity scale, 4 Item Set Synergies (*Vampiric Lord*, *Precision Striker*, *Iron Citadel*, *Gilded Baron*), and Cursed/Divine Pacts in `src/data/contentExpansion.ts`.

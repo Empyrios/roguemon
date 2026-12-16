@@ -74,6 +74,7 @@ export const CoopBattleScreen: React.FC<CoopBattleScreenProps> = ({
   const myName = myRole === 'host' ? battle.hostName : battle.guestName;
 
   const myAlive = myParty.some((p) => p.hp > 0);
+  const partnerAlive = partnerParty.some((p) => p.hp > 0);
   const targetedEnemy = battle.enemies[targetEnemyIdx] ?? battle.enemies[firstAliveEnemyIdx];
   const targetedEnemyTypes = targetedEnemy ? getEffectiveTypes(targetedEnemy) : [];
   const ownedBallIds = ALL_BALL_IDS.filter((id) => (run.bag[id] ?? 0) > 0);
@@ -334,8 +335,19 @@ export const CoopBattleScreen: React.FC<CoopBattleScreenProps> = ({
 
         {/* === CO-OP CONTROL DECK === */}
         <div className="lg:w-[420px] xl:w-[460px] bg-slate-900 border-t-2 lg:border-t-0 lg:border-l-2 border-slate-700 flex flex-col shrink-0">
-          {/* Battle Log */}
+          {/* Battle Log + Active Co-op Objective (HYP-231) */}
           <div className="px-3 py-2 bg-slate-950 border-b border-slate-800 max-h-[148px] overflow-y-auto space-y-1">
+            {battle.objectiveLabel && (
+              <div
+                className={`px-2 py-1 rounded border text-[9px] font-pixel ${
+                  battle.objectiveCompleted
+                    ? 'bg-emerald-950/70 border-emerald-400 text-emerald-200'
+                    : 'bg-indigo-950/70 border-indigo-400/60 text-indigo-200'
+                }`}
+              >
+                {battle.objectiveCompleted ? '✓ OBJECTIVE COMPLETE! (+250G Bonus)' : battle.objectiveLabel}
+              </div>
+            )}
             {battle.log.map((line, i) => (
               <p key={i} className="font-pixel text-[10px] text-slate-100 leading-snug">
                 {line}
@@ -387,6 +399,22 @@ export const CoopBattleScreen: React.FC<CoopBattleScreenProps> = ({
             </div>
           ) : (
             <>
+              {/* Co-op Partner Rescue Button when partner has 0 conscious Pokémon (HYP-180) */}
+              {!partnerAlive && myAlive && (
+                <div className="px-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      audio.playHeal();
+                      onSubmitAction({ type: 'RESCUE' });
+                    }}
+                    className="pixel-btn w-full bg-gradient-to-r from-rose-500 to-amber-400 hover:brightness-110 text-slate-950 font-pixel text-xs rounded-lg border-2 border-amber-200"
+                  >
+                    💖 RESCUE {partnerName.toUpperCase()} (Revive Lead at 40% HP)
+                  </button>
+                </div>
+              )}
+
               {/* Action Tabs */}
               <div className="grid grid-cols-3 gap-1 p-1.5 bg-slate-900 border-b border-slate-800 shrink-0">
                 {[
