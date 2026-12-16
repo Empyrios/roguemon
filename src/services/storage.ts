@@ -1,10 +1,86 @@
-import { EggTier, IncubatorEgg, MetaSave, RunState, SaveBundle, ShinyTier, StarterUnlock } from '../types/pokemon';
+import {
+  ChampionPokemonSnapshot,
+  EggTier,
+  HallOfFameEntry,
+  IncubatorEgg,
+  MetaSave,
+  PlayerMode,
+  PokemonInstance,
+  ProgressionMode,
+  RunState,
+  SaveBundle,
+  ShinyTier,
+  StarterUnlock,
+} from '../types/pokemon';
+import type { CoopBattleState, MultiplayerRoomState } from '../engine/multiplayerEngine';
 import { getBaseStarterId, getSpecies, INITIAL_UNLOCKED_STARTERS, STARTER_SPECIES } from '../data/species';
 import { NATURE_LIST } from '../data/natures';
 
 const META_KEY = 'roguemon_meta_v1';
 const RUN_KEY = 'roguemon_active_run_v1';
-export const SAVE_VERSION = 1;
+const MP_SESSION_KEY = 'roguemon_mp_session_v1';
+export const SAVE_VERSION = 2;
+
+export interface MultiplayerSessionSnapshot {
+  roomCode: string;
+  role: 'host' | 'guest';
+  guestName?: string;
+  room: MultiplayerRoomState | null;
+  coopBattle: CoopBattleState | null;
+  updatedAt: number;
+}
+
+export function loadMultiplayerSession(): MultiplayerSessionSnapshot | null {
+  try {
+    const raw = localStorage.getItem(MP_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<MultiplayerSessionSnapshot>;
+    if (!parsed || typeof parsed.roomCode !== 'string' || !parsed.roomCode.trim()) return null;
+    if (parsed.role !== 'host' && parsed.role !== 'guest') return null;
+    return {
+      roomCode: parsed.roomCode.trim().toUpperCase(),
+      role: parsed.role,
+      guestName: typeof parsed.guestName === 'string' ? parsed.guestName : undefined,
+      room: parsed.room ?? null,
+      coopBattle: parsed.coopBattle ?? null,
+      updatedAt: parsed.updatedAt ?? Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveMultiplayerSession(session: MultiplayerSessionSnapshot | null): void {
+  try {
+    if (!session) {
+      localStorage.removeItem(MP_SESSION_KEY);
+    } else {
+      localStorage.setItem(MP_SESSION_KEY, JSON.stringify({ ...session, updatedAt: Date.now() }));
+    }
+  } catch {
+    // Ignore quota errors gracefully
+  }
+}
+
+export function normalizeRunModes(run: RunState): RunState {
+  const progressionMode: ProgressionMode =
+    run.progressionMode ?? (run.mode === 'endless' ? 'endless' : 'classic');
+  const playerMode: PlayerMode =
+    run.playerMode ??
+    (run.mode === 'coop'
+      ? 'coop'
+      : run.mode === 'versus'
+        ? 'versus'
+        : run.multiplayerRoomId
+          ? 'coop'
+          : 'solo');
+  return {
+    ...run,
+    progressionMode,
+    playerMode,
+    relics: Array.isArray(run.relics) ? run.relics : [],
+  };
+}
 
 export function createDefaultMetaSave(): MetaSave {
   const starters: Record<number, StarterUnlock> = {};
@@ -35,6 +111,7 @@ export function createDefaultMetaSave(): MetaSave {
     classicClears: 0,
     totalRuns: 0,
     totalCaught: INITIAL_UNLOCKED_STARTERS.length,
+    hallOfFame: [],
     settings: {
       muted: false,
       volume: 0.45,
@@ -71,6 +148,7 @@ export function loadMetaSave(): MetaSave {
       ...defaults,
       ...parsed,
       starters: mergedStarters,
+      hallOfFame: Array.isArray(parsed.hallOfFame) ? parsed.hallOfFame : [],
       settings: { ...defaults.settings, ...(parsed.settings ?? {}) },
     };
   } catch {
@@ -92,7 +170,7 @@ export function loadActiveRun(): RunState | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as RunState;
     if (!parsed || !Array.isArray(parsed.party) || parsed.party.length === 0) return null;
-    return parsed;
+    return normalizeRunModes(parsed);
   } catch {
     return null;
   }
@@ -330,9 +408,13 @@ export function parseSaveJson(jsonText: string): { ok: true; bundle: SaveBundle 
       ...defaults,
       ...parsed.meta,
       starters: mergedStarters,
+      hallOfFame: Array.isArray(parsed.meta.hallOfFame) ? parsed.meta.hallOfFame : [],
       settings: { ...defaults.settings, ...(parsed.meta.settings ?? {}) },
     };
-    const activeRun = parsed.activeRun && Array.isArray(parsed.activeRun.party) ? parsed.activeRun : null;
+    const activeRun =
+      parsed.activeRun && Array.isArray(parsed.activeRun.party) && parsed.activeRun.party.length > 0
+        ? normalizeRunModes(parsed.activeRun)
+        : null;
     return {
       ok: true,
       bundle: {
@@ -359,4 +441,85 @@ export function downloadSaveFile(meta: MetaSave, activeRun: RunState | null): vo
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+}
+
+// === PERSONAL HALL OF FAME & ECHO SNAPSHOTS (HYP-168 & HYP-169) ===
+export function snapshotPokemonForHallOfFame(mon: PokemonInstance): ChampionPokemonSnapshot {
+  return {
+    speciesId: mon.speciesId,
+    nickname: mon.nickname,
+    level: mon.level,
+    maxHp: mon.maxHp,
+    stats: { ...mon.stats },
+    ivs: { ...mon.ivs },
+    natureId: mon.natureId,
+    abilityId: mon.abilityId,
+    passiveUnlocked: mon.passiveUnlocked,
+    gender: mon.gender,
+    shiny: mon.shiny,
+    shinyTier: mon.shinyTier,
+    customFormId: mon.customFormId,
+    typeOverrides: mon.typeOverrides ? [...mon.typeOverrides] : undefined,
+    statMultipliers: mon.statMultipliers ? { ...mon.statMultipliers } : undefined,
+    moves: mon.moves.map((m) => m.moveId),
+    heldItems: mon.heldItems.map((h) => ({ ...h })),
+    fusion: mon.fusion ? structuredClone(mon.fusion) : undefined,
+    teraType: mon.teraType,
+  };
+}
+
+export function recordHallOfFameEntry(
+  meta: MetaSave,
+  run: RunState,
+  extra?: { partnerName?: string; partnerParty?: PokemonInstance[]; defeatedEcho?: boolean }
+): MetaSave {
+  const existing = meta.hallOfFame ?? [];
+  // Idempotent by runId so reload/reconnect never duplicates Hall of Fame records
+  if (existing.some((e) => e.runId === run.runId)) {
+    return meta;
+  }
+
+  const normalized = normalizeRunModes(run);
+  const combinedParty =
+    normalized.playerMode === 'coop' && extra?.partnerParty && extra.partnerParty.length > 0
+      ? [...run.party.slice(0, 3), ...extra.partnerParty.slice(0, 3)]
+      : run.party;
+
+  const entry: HallOfFameEntry = {
+    id: `hof_${run.runId}_${Date.now().toString(36)}`,
+    runId: run.runId,
+    completedAt: Date.now(),
+    progressionMode: normalized.progressionMode ?? 'classic',
+    playerMode: normalized.playerMode ?? 'solo',
+    seed: run.seed,
+    wavesCleared: Math.max(run.wavesCleared, run.wave),
+    pokemonCaught: run.pokemonCaught,
+    goldFinal: run.gold,
+    durationMs: Math.max(0, Date.now() - run.startedAt),
+    partnerName: extra?.partnerName,
+    defeatedEcho: Boolean(extra?.defeatedEcho || (run.echoTeamSnapshot && run.echoTeamSnapshot.length > 0)),
+    relics: (run.relics ?? []).map((r) => ({ ...r })),
+    team: combinedParty.map(snapshotPokemonForHallOfFame),
+  };
+
+  return {
+    ...meta,
+    hallOfFame: [entry, ...existing].slice(0, 100),
+  };
+}
+
+/**
+ * Resolve the immutable Echo champion snapshot for a new run:
+ * - Solo runs use the latest completed solo Classic run (or any latest completed run if none).
+ * - Co-op runs use the latest completed Co-op run where available, falling back to latest completed run.
+ */
+export function getLatestEchoHallEntry(
+  meta: MetaSave,
+  playerMode: PlayerMode
+): HallOfFameEntry | null {
+  const entries = meta.hallOfFame ?? [];
+  if (entries.length === 0) return null;
+  const modeMatch = entries.find((e) => e.playerMode === playerMode && e.team.length > 0);
+  if (modeMatch) return modeMatch;
+  return entries.find((e) => e.team.length > 0) ?? null;
 }

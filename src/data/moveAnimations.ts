@@ -17,7 +17,13 @@ export type MoveAnimStyle =
   | 'toxic_splash'
   | 'wind_gust'
   | 'impact_rush'
-  | 'debuff_wave';
+  | 'debuff_wave'
+  | 'meteor_storm'
+  | 'psychic_rings'
+  | 'dragon_surge'
+  | 'frost_nova'
+  | 'blade_cross'
+  | 'venom_fang';
 
 export interface MoveAnimationDef {
   moveId: string;
@@ -77,10 +83,10 @@ export const MOVE_ANIMATIONS: Record<string, MoveAnimationDef> = Object.fromEntr
   // === FIRE ===
   a('ember', 'flame_stream', '#fb923c', '#fde047', false, false, 440, 'Volley of glowing fire sparks'),
   a('flame_wheel', 'fire_burst', '#f97316', '#fde047', false, true, 460, 'Spinning blazing wheel tackle'),
-  a('fire_fang', 'fire_burst', '#ef4444', '#fb923c', false, false, 450, 'Fiery jaw crunch burst'),
+  a('fire_fang', 'venom_fang', '#ef4444', '#fb923c', false, false, 450, 'Fiery jaw crunch burst'),
   a('fire_punch', 'fire_burst', '#f97316', '#fef08a', true, true, 460, 'Blazing fist detonation'),
   a('flamethrower', 'flame_stream', '#ef4444', '#fde047', true, true, 580, 'Sustained roaring jet of flames'),
-  a('fire_blast', 'fire_burst', '#dc2626', '#fef08a', true, true, 620, 'Massive kanji-star inferno detonation'),
+  a('fire_blast', 'meteor_storm', '#dc2626', '#fef08a', true, true, 640, 'Massive kanji-star inferno detonation'),
   a('flare_blitz', 'fire_burst', '#ef4444', '#facc15', true, true, 560, 'Cloaked supersonic wildfire crash'),
   a('blaze_kick', 'fire_burst', '#fb923c', '#ef4444', true, true, 480, 'Sweeping flaming arc kick'),
   a('heat_wave', 'flame_stream', '#f97316', '#dc2626', true, true, 560, 'Scorching thermal wind torrent'),
@@ -110,7 +116,7 @@ export const MOVE_ANIMATIONS: Record<string, MoveAnimationDef> = Object.fromEntr
   a('giga_drain', 'heal_pulse', '#16a34a', '#a3e635', true, true, 540, 'Massive emerald life-drain beam'),
   a('seed_bomb', 'rock_barrage', '#65a30d', '#fde047', true, false, 500, 'Exploding falling seed pods'),
   a('energy_ball', 'energy_beam', '#22c55e', '#fef08a', true, true, 520, 'Concentrated emerald nature sphere'),
-  a('leaf_blade', 'claw_slash', '#10b981', '#bbf7d0', true, true, 460, 'Glowing emerald sword-leaf slash'),
+  a('leaf_blade', 'blade_cross', '#10b981', '#bbf7d0', true, true, 480, 'Glowing emerald sword-leaf cross-slash'),
   a('solar_beam', 'energy_beam', '#fde047', '#4ade80', true, true, 640, 'Charging solar core into blinding laser'),
   a('leaf_storm', 'wind_gust', '#16a34a', '#86efac', true, true, 600, 'Whirling hurricane of sharp foliage'),
   a('leech_seed', 'toxic_splash', '#4ade80', '#166534', false, false, 480, 'Arcing seed pods sprouting vines'),
@@ -136,8 +142,8 @@ export const MOVE_ANIMATIONS: Record<string, MoveAnimationDef> = Object.fromEntr
   a('ice_punch', 'ice_beam', '#38bdf8', '#ffffff', true, true, 460, 'Frozen knuckle shatter impact'),
   a('icicle_spear', 'ice_beam', '#0ea5e9', '#bae6fd', false, false, 500, 'Volley of sharp ice lances'),
   a('ice_beam', 'ice_beam', '#38bdf8', '#e0f2fe', true, true, 580, 'Zig-zagging cryogenic beam & frost crystals'),
-  a('blizzard', 'wind_gust', '#bae6fd', '#ffffff', true, true, 640, 'Howling whiteout snowstorm'),
-  a('icicle_crash', 'rock_barrage', '#38bdf8', '#e0f2fe', true, true, 540, 'Crashing giant icicles from above'),
+  a('blizzard', 'frost_nova', '#bae6fd', '#ffffff', true, true, 640, 'Howling whiteout crystalline frost nova'),
+  a('icicle_crash', 'meteor_storm', '#38bdf8', '#e0f2fe', true, true, 560, 'Crashing giant icicles from above'),
 
   // === FIGHTING ===
   a('karate_chop', 'claw_slash', '#ef4444', '#fbbf24', false, false, 420, 'Sharp martial downward chop'),
@@ -146,7 +152,7 @@ export const MOVE_ANIMATIONS: Record<string, MoveAnimationDef> = Object.fromEntr
   a('brick_break', 'claw_slash', '#f97316', '#ffffff', true, true, 460, 'Barrier-shattering palm strike'),
   a('drain_punch', 'heal_pulse', '#fb923c', '#4ade80', true, true, 500, 'Energy-siphoning martial punch'),
   a('aura_sphere', 'energy_beam', '#38bdf8', '#818cf8', true, true, 540, 'Homing blue aura energy sphere'),
-  a('cross_chop', 'claw_slash', '#dc2626', '#fde047', true, true, 500, 'X-shaped high-crit double chop'),
+  a('cross_chop', 'blade_cross', '#dc2626', '#fde047', true, true, 500, 'X-shaped high-crit double chop'),
   a('close_combat', 'impact_rush', '#dc2626', '#fbbf24', true, true, 580, 'Relentless barrage of fierce blows'),
   a('focus_blast', 'energy_beam', '#f97316', '#fde047', true, true, 620, 'Concentrated fiery-gold energy blast'),
   a('bulk_up', 'sword_dance', '#ef4444', '#fb923c', false, true, 500, 'Muscular power-up crimson aura'),
@@ -182,17 +188,17 @@ export const MOVE_ANIMATIONS: Record<string, MoveAnimationDef> = Object.fromEntr
   a('confusion', 'energy_beam', '#f472b6', '#c084fc', false, true, 460, 'Shimmering telekinetic pulse'),
   a('psybeam', 'energy_beam', '#ec4899', '#38bdf8', false, true, 500, 'Prismatic rainbow psychic ray'),
   a('zen_headbutt', 'impact_rush', '#f472b6', '#38bdf8', true, true, 480, 'Psychic-coated headbutt slam'),
-  a('psychic', 'energy_beam', '#ec4899', '#e879f9', true, true, 580, 'Overwhelming telekinetic crush wave'),
-  a('psyshock', 'energy_beam', '#d946ef', '#fde047', true, true, 540, 'Materialized psychic shockwave'),
-  a('psystrike', 'energy_beam', '#c026d3', '#38bdf8', true, true, 640, 'Shattering astral psychic orb blast'),
+  a('psychic', 'psychic_rings', '#ec4899', '#e879f9', true, true, 580, 'Overwhelming telekinetic crush wave'),
+  a('psyshock', 'psychic_rings', '#d946ef', '#fde047', true, true, 540, 'Materialized psychic shockwave'),
+  a('psystrike', 'meteor_storm', '#c026d3', '#38bdf8', true, true, 640, 'Shattering astral psychic orb blast'),
   a('calm_mind', 'sword_dance', '#f472b6', '#818cf8', false, true, 520, 'Serene glowing meditation rings'),
   a('agility', 'sword_dance', '#38bdf8', '#ffffff', false, true, 460, 'Speed-blur afterimage rings'),
   a('hypnosis', 'debuff_wave', '#a855f7', '#f472b6', false, true, 520, 'Hypnotic oscillating rings'),
 
   // === BUG ===
-  a('bug_bite', 'impact_rush', '#84cc16', '#bef264', false, false, 420, 'Snapping mandible crunch'),
+  a('bug_bite', 'venom_fang', '#84cc16', '#bef264', false, false, 420, 'Snapping mandible crunch'),
   a('silver_wind', 'wind_gust', '#e2e8f0', '#a3e635', false, true, 520, 'Glittering powdery wind gust'),
-  a('x_scissor', 'claw_slash', '#84cc16', '#fef08a', true, true, 480, 'Crisp glowing green X-slash'),
+  a('x_scissor', 'blade_cross', '#84cc16', '#fef08a', true, true, 480, 'Crisp glowing green X-slash'),
   a('bug_buzz', 'debuff_wave', '#a3e635', '#fde047', true, true, 540, 'Resonant sonic insect wave'),
   a('leech_life', 'heal_pulse', '#84cc16', '#ef4444', true, false, 500, 'Draining crimson-green fangs'),
   a('megahorn', 'impact_rush', '#65a30d', '#fde047', true, true, 580, 'Colossal green-gold horn ram'),
@@ -214,19 +220,19 @@ export const MOVE_ANIMATIONS: Record<string, MoveAnimationDef> = Object.fromEntr
   a('confuse_ray', 'dark_orb', '#fde047', '#a855f7', false, true, 500, 'Eerie erratic spectral ray'),
 
   // === DRAGON ===
-  a('dragon_breath', 'flame_stream', '#6366f1', '#38bdf8', false, true, 500, 'Mystic draconic energy breath'),
-  a('dragon_claw', 'claw_slash', '#4f46e5', '#38bdf8', true, true, 500, 'Fierce glowing indigo dragon claws'),
-  a('dragon_pulse', 'energy_beam', '#6366f1', '#e879f9', true, true, 560, 'Roaring draconic shockwave'),
+  a('dragon_breath', 'dragon_surge', '#6366f1', '#38bdf8', false, true, 520, 'Mystic draconic energy breath'),
+  a('dragon_claw', 'blade_cross', '#4f46e5', '#38bdf8', true, true, 500, 'Fierce glowing indigo dragon cross-claws'),
+  a('dragon_pulse', 'dragon_surge', '#6366f1', '#e879f9', true, true, 580, 'Roaring draconic twin-helix shockwave'),
   a('outrage', 'fire_burst', '#4f46e5', '#ef4444', true, true, 620, 'Unbridled crimson-violet draconic fury'),
   a('draco_meteor', 'rock_barrage', '#f97316', '#6366f1', true, true, 680, 'Raining flaming cosmic dragon meteors'),
   a('dragon_dance', 'sword_dance', '#6366f1', '#f43f5e', false, true, 560, 'Swirling draconic mystic rings'),
 
   // === DARK ===
-  a('bite', 'impact_rush', '#52525b', '#e4e4e7', false, false, 420, 'Vicious clamping fangs'),
-  a('sucker_punch', 'dark_orb', '#27272a', '#f43f5e', true, true, 380, 'Sneaky shadow-step ambush'),
-  a('night_slash', 'claw_slash', '#3f3f46', '#c084fc', true, true, 480, 'Flash of dark-violet moonlight slash'),
-  a('crunch', 'impact_rush', '#3f3f46', '#f43f5e', true, false, 480, 'Armor-breaking fang crunch'),
-  a('dark_pulse', 'dark_orb', '#18181b', '#a855f7', true, true, 560, 'Expanding rings of dark malice'),
+  a('bite', 'venom_fang', '#52525b', '#e4e4e7', false, false, 440, 'Vicious clamping fangs'),
+  a('sucker_punch', 'blade_cross', '#27272a', '#f43f5e', true, true, 400, 'Sneaky shadow-step ambush'),
+  a('night_slash', 'blade_cross', '#3f3f46', '#c084fc', true, true, 480, 'Flash of dark-violet moonlight cross-slash'),
+  a('crunch', 'venom_fang', '#3f3f46', '#f43f5e', true, false, 480, 'Armor-breaking fang crunch'),
+  a('dark_pulse', 'psychic_rings', '#18181b', '#a855f7', true, true, 560, 'Expanding rings of dark malice'),
   a('nasty_plot', 'sword_dance', '#581c87', '#f43f5e', false, true, 520, 'Scheming dark-crimson aura'),
 
   // === STEEL ===
@@ -234,21 +240,38 @@ export const MOVE_ANIMATIONS: Record<string, MoveAnimationDef> = Object.fromEntr
   a('bullet_punch', 'impact_rush', '#e2e8f0', '#38bdf8', false, true, 360, 'Rapid silver priority fist'),
   a('iron_head', 'impact_rush', '#94a3b8', '#f8fafc', true, true, 480, 'Metallic chrome headbutt smash'),
   a('flash_cannon', 'energy_beam', '#e2e8f0', '#38bdf8', true, true, 560, 'Silver-white concentrated light beam'),
-  a('meteor_mash', 'impact_rush', '#94a3b8', '#fde047', true, true, 560, 'Star-trailed comet fist impact'),
-  a('iron_tail', 'claw_slash', '#cbd5e1', '#fde047', true, true, 520, 'Gleaming steel tail whip'),
+  a('meteor_mash', 'meteor_storm', '#94a3b8', '#fde047', true, true, 600, 'Star-trailed comet fist impact'),
+  a('iron_tail', 'blade_cross', '#cbd5e1', '#fde047', true, true, 520, 'Gleaming steel tail cleave'),
   a('iron_defense', 'protect_shield', '#94a3b8', '#e2e8f0', false, true, 500, 'Hardening metallic sheen barrier'),
 
   // === FAIRY ===
   a('fairy_wind', 'wind_gust', '#f472b6', '#fbcfe8', false, false, 460, 'Sparkling pastel fairy breeze'),
   a('draining_kiss', 'heal_pulse', '#f472b6', '#4ade80', false, true, 480, 'Pink heart-sparkle vitality drain'),
-  a('dazzling_gleam', 'energy_beam', '#f9a8d4', '#fef08a', true, true, 560, 'Blinding iridescent fairy flash'),
+  a('dazzling_gleam', 'psychic_rings', '#f9a8d4', '#fef08a', true, true, 560, 'Blinding iridescent fairy flash'),
   a('play_rough', 'impact_rush', '#f472b6', '#fde047', true, false, 520, 'Wild sparkling cloud scuffle'),
-  a('moonblast', 'energy_beam', '#f472b6', '#e0f2fe', true, true, 600, 'Lunar orb crashing down in pink light'),
+  a('moonblast', 'meteor_storm', '#f472b6', '#e0f2fe', true, true, 640, 'Lunar orb crashing down in pink light'),
   a('charm', 'debuff_wave', '#fbcfe8', '#f472b6', false, false, 460, 'Floating pastel charm ripples'),
 ]);
 
 export function getMoveAnimation(moveId: string): MoveAnimationDef {
   return MOVE_ANIMATIONS[moveId] ?? MOVE_ANIMATIONS['tackle'];
+}
+
+/**
+ * Shared effective animation duration (in ms) used by BOTH MoveAnimationLayer and BattleScreen playback.
+ * Ensures every attack animation completes recognisably before the battle queue advances (HYP-142).
+ */
+export function getEffectiveMoveAnimMs(
+  moveId: string,
+  battleSpeed: 1 | 2 | 4 = 1,
+  reducedMotion = false,
+  skipAnimations = false
+): number {
+  if (skipAnimations) return 90;
+  const def = getMoveAnimation(moveId);
+  if (reducedMotion) return Math.max(140, Math.round(def.durationMs * 0.35));
+  const speedDiv = battleSpeed === 4 ? 2.4 : battleSpeed === 2 ? 1.5 : 1;
+  return Math.max(180, Math.round(def.durationMs / speedDiv));
 }
 
 export function getMissingMoveAnimations(): string[] {

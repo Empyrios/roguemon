@@ -458,17 +458,16 @@ describe('HYP-131 & HYP-132: 2v2/2v1 Co-op Double Battles & Gen 6-9 Animated Spr
     expect(afterTurn.log.length).toBeGreaterThanOrEqual(2);
   });
 
-  it('uses animated Showdown GIFs for Gen 6-9 front/back/shiny battle sprites', () => {
+  it('uses cohesive 2D Gen 5 pixel-art sprites for Gen 6-9 with animated Showdown GIF fallbacks (HYP-159)', () => {
     const scorbunnyFront = getBattleSpriteChain(813, 'scorbunny', 'front', false);
-    expect(scorbunnyFront.primary).toBe('https://play.pokemonshowdown.com/sprites/ani/scorbunny.gif');
-    expect(scorbunnyFront.fallbacks[0]).toBe(
+    expect(scorbunnyFront.primary).toBe('https://play.pokemonshowdown.com/sprites/gen5/scorbunny.png');
+    expect(scorbunnyFront.fallbacks).toContain('https://play.pokemonshowdown.com/sprites/ani/scorbunny.gif');
+    expect(scorbunnyFront.fallbacks).toContain(
       'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/showdown/813.gif'
     );
 
     const sprigatitoBackShiny = getBattleSpriteChain(906, 'sprigatito', 'back', true);
-    expect(sprigatitoBackShiny.primary).toBe('https://play.pokemonshowdown.com/sprites/ani-back-shiny/sprigatito.gif');
-    expect(sprigatitoBackShiny.fallbacks[0]).toBe(
-      'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/showdown/back/shiny/906.gif'
-    );
+    expect(sprigatitoBackShiny.primary).toBe('https://play.pokemonshowdown.com/sprites/gen5-back-shiny/sprigatito.png');
+    expect(sprigatitoBackShiny.fallbacks).toContain('https://play.pokemonshowdown.com/sprites/ani-back-shiny/sprigatito.gif');
   });
 });

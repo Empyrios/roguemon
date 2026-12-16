@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { RefreshCw, ArrowRightLeft, Coins, Sparkles, ArrowRight, Info } from 'lucide-react';
 import { PokemonInstance, RunState } from '../types/pokemon';
 import { getItem, RARITY_META, SHOP_ITEMS } from '../data/items';
+import { getActiveRelicDefs, getRelic, getTeamSynergySummary, MAX_RELIC_SLOTS } from '../data/relics';
 import { getSpecies } from '../data/species';
 import { getCustomForm } from '../data/customForms';
 import { BIOMES } from '../data/biomes';
@@ -250,7 +251,42 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
           </div>
         </div>
 
-        {/* TOP BAR: PAID GOLD SHOP */}
+          {/* Team Relics & Full-Party Cohesion Bar (HYP-160 & HYP-202) */}
+          {(() => {
+            const activeRelics = getActiveRelicDefs(run.relics);
+            const synergy = getTeamSynergySummary(run);
+            const offPct = Math.round((synergy.offenseMultiplier - 1) * 100);
+            const defPct = Math.round((1 - synergy.damageTakenMultiplier) * 100);
+            return (
+              <div className="bg-slate-900/85 border border-indigo-500/40 rounded-lg px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-pixel text-[10px] text-indigo-300 uppercase">
+                    Team Relics ({activeRelics.length}/{MAX_RELIC_SLOTS}):
+                  </span>
+                  {activeRelics.length === 0 ? (
+                    <span className="text-[10px] text-slate-400">None yet — earn from waves & treasure rooms</span>
+                  ) : (
+                    activeRelics.map(({ def, count }) => (
+                      <span
+                        key={def.id}
+                        title={`${def.name} (x${count}/${def.maxStack}): ${def.description}`}
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-950 border border-indigo-400/50 text-[10px] font-pixel text-slate-100"
+                      >
+                        <span>{def.icon}</span>
+                        <span>{def.name}</span>
+                        {count > 1 && <span className="text-amber-300">x{count}</span>}
+                      </span>
+                    ))
+                  )}
+                </div>
+                <div className="text-[10px] font-pixel text-emerald-300 shrink-0">
+                  Team Synergy: +{offPct}% DMG · -{defPct}% Taken ({synergy.qualifiedLeveledCount} ready)
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* TOP BAR: PAID GOLD SHOP */}
         <div className="bg-slate-900/90 pixel-panel rounded-lg p-3 space-y-2">
           <div className="flex items-center justify-between">
             <h2 className="font-pixel text-xs text-amber-300 uppercase">Poké Mart (Spend Gold)</h2>
@@ -314,7 +350,9 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             {run.lootOptions.map((opt) => {
-              const item = getItem(opt.itemId);
+              const isRelic = opt.itemId.startsWith('relic:');
+              const relicDef = isRelic ? getRelic(opt.itemId.slice('relic:'.length)) : undefined;
+              const item = isRelic ? null : getItem(opt.itemId);
               const rm = RARITY_META[opt.rarity];
               return (
                 <button
@@ -326,27 +364,45 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                     <span className={`px-2 py-0.5 rounded font-pixel text-[9px] uppercase ${rm.badge}`}>
                       {rm.label} TIER
                     </span>
-                    {item.category === 'transform' && (
+                    {relicDef && (
+                      <span className="px-1.5 py-0.5 rounded font-pixel text-[9px] uppercase bg-indigo-500 text-white">
+                        TEAM RELIC
+                      </span>
+                    )}
+                    {item?.category === 'transform' && (
                       <span className="px-1.5 py-0.5 rounded font-pixel text-[9px] uppercase bg-fuchsia-600 text-white">
                         MUTATOR
                       </span>
                     )}
-                    {item.category === 'enchant' && (
+                    {item?.category === 'enchant' && (
                       <span className="px-1.5 py-0.5 rounded font-pixel text-[9px] uppercase bg-cyan-500 text-slate-950">
                         ENCHANT
                       </span>
                     )}
                   </div>
-                  {item.spriteUrl ? (
-                    <img src={item.spriteUrl} alt={item.name} className="w-12 h-12 pixelated my-1" />
-                  ) : (
-                    <div className="text-4xl my-1">{item.icon}</div>
-                  )}
-                  <div className="font-pixel text-xs sm:text-sm text-white">
-                    {opt.quantity > 1 ? `${opt.quantity}x ` : ''}
-                    {item.name}
-                  </div>
-                  <p className="text-[11px] text-slate-300 leading-snug">{item.description}</p>
+                  {relicDef ? (
+                    <>
+                      <div className="text-4xl my-1">{relicDef.icon}</div>
+                      <div className="font-pixel text-xs sm:text-sm text-white">{relicDef.name}</div>
+                      <p className="text-[11px] text-slate-300 leading-snug">{relicDef.description}</p>
+                      <span className="text-[9px] font-pixel text-indigo-300">
+                        Applies to: {relicDef.beneficiarySummary}
+                      </span>
+                    </>
+                  ) : item ? (
+                    <>
+                      {item.spriteUrl ? (
+                        <img src={item.spriteUrl} alt={item.name} className="w-12 h-12 pixelated my-1" />
+                      ) : (
+                        <div className="text-4xl my-1">{item.icon}</div>
+                      )}
+                      <div className="font-pixel text-xs sm:text-sm text-white">
+                        {opt.quantity > 1 ? `${opt.quantity}x ` : ''}
+                        {item.name}
+                      </div>
+                      <p className="text-[11px] text-slate-300 leading-snug">{item.description}</p>
+                    </>
+                  ) : null}
                 </button>
               );
             })}

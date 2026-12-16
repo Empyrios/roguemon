@@ -22,7 +22,9 @@ import {
   createNewRun,
   ensureValidActivePartyIndex,
   generateEncounter,
+  isClassicProgression,
   rerollShopLoot,
+  resolvePendingCatch,
   rollPostWaveLoot,
   selectLeadPokemon,
   StarterDraftSelection,
@@ -55,12 +57,16 @@ import {
 import { SeededRng } from './engine/prng';
 import { getLevelCapForWave } from './engine/stats';
 import {
+  getLatestEchoHallEntry,
   loadActiveRun,
   loadMetaSave,
+  loadMultiplayerSession,
+  recordHallOfFameEntry,
   recordSpeciesCaught,
   recordSpeciesSeen,
   saveActiveRun,
   saveMetaSave,
+  saveMultiplayerSession,
   tickEggIncubators,
 } from './services/storage';
 import { audio } from './services/audio';
@@ -76,7 +82,8 @@ import { AnimationGalleryModal } from './components/AnimationGalleryModal';
 import { MultiplayerLobbyModal } from './components/MultiplayerLobbyModal';
 import { MultiplayerHud } from './components/MultiplayerHud';
 import { CoopBattleScreen } from './components/CoopBattleScreen';
-import { EvolutionModal, MoveLearnModal } from './components/ProgressionModals';
+import { EvolutionModal, MoveLearnModal, PartyReplacementModal } from './components/ProgressionModals';
+import { HallOfFameModal } from './components/HallOfFameModal';
 import { EggGachaModal } from './components/EggGachaModal';
 import { PokedexModal } from './components/PokedexModal';
 import { SaveBackupModal } from './components/SaveBackupModal';
@@ -98,12 +105,19 @@ export const App: React.FC = () => {
   const [showFusionLab, setShowFusionLab] = useState(false);
   const [showAnimations, setShowAnimations] = useState(false);
   const [showMultiplayer, setShowMultiplayer] = useState(false);
-  const [draftInitialMode, setDraftInitialMode] = useState<RunMode>('adventure');
-  const [pendingMpSeed, setPendingMpSeed] = useState<{ seed: number; roomCode: string } | null>(null);
+  const [showHallOfFame, setShowHallOfFame] = useState(false);
+  const [draftInitialMode, setDraftInitialMode] = useState<RunMode>('classic');
+  const [pendingMpSeed, setPendingMpSeed] = useState<{
+    seed: number;
+    roomCode: string;
+    coopSubMode?: 'classic' | 'endless';
+  } | null>(null);
 
-  // Persistent 2P Multiplayer session state (survives Lobby -> Draft -> Run!)
-  const [mpRoom, setMpRoom] = useState<MultiplayerRoomState | null>(null);
-  const [mpRole, setMpRole] = useState<'host' | 'guest'>('host');
+  // Persistent 2P Multiplayer session state (survives Lobby -> Draft -> Run AND page refresh! HYP-141)
+  const initialMpSession = useRef(loadMultiplayerSession());
+  const [mpRoom, setMpRoom] = useState<MultiplayerRoomState | null>(() => initialMpSession.current?.room ?? null);
+  const [mpRole, setMpRole] = useState<'host' | 'guest'>(() => initialMpSession.current?.role ?? 'host');
+  const [mpGuestName, setMpGuestName] = useState<string | undefined>(() => initialMpSession.current?.guestName);
   const [mpConnStatus, setMpConnStatus] = useState<ConnectionStatus>('disconnected');
   const [mpStatusNote, setMpStatusNote] = useState<string | null>(null);
   const [mpPendingGuest, setMpPendingGuest] = useState<string | null>(null);
@@ -112,7 +126,7 @@ export const App: React.FC = () => {
   const [mpPvpResult, setMpPvpResult] = useState<PvpResultPayload | null>(null);
   const [mpPartnerVoteNodeId, setMpPartnerVoteNodeId] = useState<string | null>(null);
   const [mpToast, setMpToast] = useState<string | null>(null);
-  const [coopBattle, setCoopBattle] = useState<CoopBattleState | null>(null);
+  const [coopBattle, setCoopBattle] = useState<CoopBattleState | null>(() => initialMpSession.current?.coopBattle ?? null);
   const [coopMySubmitted, setCoopMySubmitted] = useState(false);
   const [coopPartnerSubmitted, setCoopPartnerSubmitted] = useState(false);
   const coopBattleRef = useRef<CoopBattleState | null>(null);
@@ -142,6 +156,43 @@ export const App: React.FC = () => {
       mpTransportRef.current?.close();
     };
   }, []);
+
+  // Persist 2P session snapshot (room, role, active co-op battle) so refresh/exit never loses 2P state (HYP-141)
+  useEffect(() => {
+    const roomCode = mpRoom?.roomCode ?? activeRun?.multiplayerRoomId;
+    if (roomCode && (mpRoom || activeRun?.playerMode === 'coop' || activeRun?.playerMode === 'versus')) {
+      saveMultiplayerSession({
+        roomCode,
+        role: mpRole,
+        guestName: mpGuestName ?? mpRoom?.players.guest?.name,
+        room: mpRoom,
+        coopBattle,
+        updatedAt: Date.now(),
+      });
+    } else if (!mpRoom && (!activeRun || (!activeRun.multiplayerRoomId && activeRun.playerMode === 'solo'))) {
+      saveMultiplayerSession(null);
+    }
+  }, [mpRoom, mpRole, mpGuestName, coopBattle, activeRun?.multiplayerRoomId, activeRun?.playerMode]);
+
+  // Automatically re-attach 2P transport when resuming a saved multiplayer run after refresh/exit (HYP-141)
+  useEffect(() => {
+    if (screen !== 'run' || !activeRun) return;
+    const isMpRun =
+      Boolean(activeRun.multiplayerRoomId) ||
+      activeRun.playerMode === 'coop' ||
+      activeRun.playerMode === 'versus';
+    if (!isMpRun) return;
+    const roomCode = activeRun.multiplayerRoomId ?? mpRoomRef.current?.roomCode;
+    if (!roomCode) return;
+    if (!mpTransportRef.current || mpTransportRef.current.roomCode !== roomCode) {
+      const role = activeRun.multiplayerRole ?? mpRoleRef.current;
+      const gName = mpGuestName ?? mpRoomRef.current?.players.guest?.name ?? 'Player 2';
+      const tr = attachMpTransport(roomCode, role, role === 'guest' ? gName : undefined);
+      setTimeout(() => {
+        tr.send({ kind: 'RESYNC_REQUEST', role });
+      }, 650);
+    }
+  }, [screen, activeRun?.runId, activeRun?.multiplayerRoomId]);
 
   const flashMpToast = (msg: string) => {
     setMpToast(msg);
@@ -227,6 +278,18 @@ export const App: React.FC = () => {
       case 'RESYNC_REQUEST': {
         if (myRole === 'host' && mpRoomRef.current) {
           tr.send({ kind: 'SNAPSHOT', room: mpRoomRef.current });
+          // Re-sync active co-op battle snapshot if a player refreshed mid-battle (HYP-141)
+          if (coopBattleRef.current) {
+            tr.send({ kind: 'COOP_BATTLE_START', battle: coopBattleRef.current });
+          }
+          // Re-sync terminal victory state if a player refreshed at/after Wave 200 (HYP-161)
+          if (activeRunRef.current?.phase === 'victory') {
+            tr.send({
+              kind: 'RUN_VICTORY',
+              wave: activeRunRef.current.wave,
+              roomCode: mpRoomRef.current.roomCode,
+            });
+          }
         }
         const curRun = activeRunRef.current;
         const curRoom = mpRoomRef.current;
@@ -252,8 +315,18 @@ export const App: React.FC = () => {
         if (myRole !== 'host') break;
         const curRoom = mpRoomRef.current;
         if (curRoom?.players.guest) {
-          // Guest already accepted — re-send snapshot cleanly instead of re-prompting!
+          // Guest already accepted (or reconnecting after refresh) — re-send snapshot + battle cleanly!
           tr.send({ kind: 'SNAPSHOT', room: curRoom });
+          if (coopBattleRef.current) {
+            tr.send({ kind: 'COOP_BATTLE_START', battle: coopBattleRef.current });
+          }
+          if (activeRunRef.current?.phase === 'victory') {
+            tr.send({
+              kind: 'RUN_VICTORY',
+              wave: activeRunRef.current.wave,
+              roomCode: curRoom.roomCode,
+            });
+          }
           break;
         }
         audio.playLevelUp();
@@ -284,10 +357,36 @@ export const App: React.FC = () => {
       case 'LAUNCH_RUN': {
         audio.playConfirm();
         setShowMultiplayer(false);
-        setPendingMpSeed({ seed: pkt.sharedSeed, roomCode: pkt.roomCode });
+        setPendingMpSeed({
+          seed: pkt.sharedSeed,
+          roomCode: pkt.roomCode,
+          coopSubMode: pkt.coopSubMode ?? 'classic',
+        });
         setDraftInitialMode(pkt.mode);
         setScreen('draft');
         flashMpToast(`Launched 2P ${pkt.mode.toUpperCase()} (Room ${pkt.roomCode})!`);
+        break;
+      }
+      case 'RUN_VICTORY': {
+        const curRun = activeRunRef.current;
+        if (curRun && curRun.phase !== 'victory') {
+          const cloned = structuredClone(curRun);
+          cloned.phase = 'victory';
+          cloned.wave = Math.max(cloned.wave, pkt.wave);
+          cloned.updatedAt = Date.now();
+          setCoopBattle(null);
+          setActiveRun(cloned);
+          const room = mpRoomRef.current;
+          const partnerSlot = myRole === 'host' ? room?.players.guest : room?.players.host;
+          setMeta((prev) =>
+            recordHallOfFameEntry(prev, cloned, {
+              partnerName: partnerSlot?.name,
+              partnerParty: partnerSlot?.party,
+              defeatedEcho: Boolean(cloned.echoTeamSnapshot?.length),
+            })
+          );
+          audio.playVictory();
+        }
         break;
       }
       case 'PLAYER_STATE': {
@@ -475,6 +574,7 @@ export const App: React.FC = () => {
     mpRoleRef.current = 'guest';
     mpRoomRef.current = null;
     setMpRole('guest');
+    setMpGuestName(guestName);
     setMpRoom(null);
     setMpPendingGuest(null);
     attachMpTransport(code, 'guest', guestName);
@@ -526,11 +626,16 @@ export const App: React.FC = () => {
     mpTransportRef.current?.send({
       kind: 'LAUNCH_RUN',
       mode: activeRoom.mode,
+      coopSubMode: activeRoom.coopSubMode,
       sharedSeed: activeRoom.sharedSeed,
       roomCode: activeRoom.roomCode,
     });
     setShowMultiplayer(false);
-    setPendingMpSeed({ seed: activeRoom.sharedSeed, roomCode: activeRoom.roomCode });
+    setPendingMpSeed({
+      seed: activeRoom.sharedSeed,
+      roomCode: activeRoom.roomCode,
+      coopSubMode: activeRoom.coopSubMode,
+    });
     setDraftInitialMode(activeRoom.mode);
     setScreen('draft');
   };
@@ -551,6 +656,7 @@ export const App: React.FC = () => {
     setCoopMySubmitted(false);
     setCoopPartnerSubmitted(false);
     saveMultiplayerRoom(null);
+    saveMultiplayerSession(null);
   };
 
   const tryStartSyncedCoopBattle = (
@@ -637,6 +743,10 @@ export const App: React.FC = () => {
     for (const mon of caught) {
       if (cloned.party.length < 6) {
         cloned.party.push(structuredClone(mon));
+        cloned.pokemonCaught += 1;
+      } else {
+        // HYP-148: offer party replacement instead of silently dropping catch at 6 members
+        cloned.pendingCatch = structuredClone(mon);
         cloned.pokemonCaught += 1;
       }
     }
@@ -754,9 +864,23 @@ export const App: React.FC = () => {
   };
 
   const handleStartNewRun = (selections: StarterDraftSelection[], mode: RunMode) => {
-    const newRun = createNewRun(selections, mode, pendingMpSeed?.seed);
+    const playerMode =
+      mode === 'coop' ? 'coop' : mode === 'versus' ? 'versus' : pendingMpSeed ? 'coop' : 'solo';
+    const progressionMode =
+      pendingMpSeed?.coopSubMode ?? (mode === 'endless' ? 'endless' : 'classic');
+    const latestEcho = getLatestEchoHallEntry(meta, playerMode);
+    const newRun = createNewRun(selections, mode, pendingMpSeed?.seed, {
+      progressionMode,
+      playerMode,
+      echoTeamSnapshot: latestEcho?.team,
+      echoSourceHallId: latestEcho?.id,
+      echoSourceLabel: latestEcho
+        ? `Echo (${new Date(latestEcho.completedAt).toLocaleDateString()})`
+        : undefined,
+    });
     if (pendingMpSeed) {
       newRun.multiplayerRoomId = pendingMpSeed.roomCode;
+      newRun.multiplayerRole = mpRoleRef.current;
       setPendingMpSeed(null);
     }
     const firstEnemy = newRun.encounter.enemies[0];
@@ -858,8 +982,17 @@ export const App: React.FC = () => {
         ensureValidActivePartyIndex(cloned);
         clearBattleTransformations(cloned);
         if (!tryStartSyncedCoopBattle(cloned, 'boss')) {
-          // Guaranteed Biome Boss scaled cleanly to current wave progression
-          const enc = generateEncounter(cloned.wave, biome, rng, true, 0, 'boss');
+          // Guaranteed Biome Boss (or Echo Champion at Wave 200 — HYP-168) scaled cleanly to current wave progression
+          const enc = generateEncounter(
+            cloned.wave,
+            biome,
+            rng,
+            true,
+            0,
+            'boss',
+            cloned.echoTeamSnapshot,
+            cloned.echoSourceLabel
+          );
           cloned.encounter = enc;
           cloned.rngState = rng.state;
           cloned.phase = 'battle';
@@ -968,36 +1101,56 @@ export const App: React.FC = () => {
 
   const proceedAfterWaveCleared = (runToUpdate: RunState) => {
     const cloned: RunState = structuredClone(runToUpdate);
+    const classicRun = isClassicProgression(cloned);
+    const alreadyRewarded = (cloned.completedRewardWaves ?? []).includes(cloned.wave);
+    if (!alreadyRewarded) {
+      cloned.completedRewardWaves = [...(cloned.completedRewardWaves ?? []), cloned.wave];
+    }
 
-    // Update highest wave records, vouchers on boss/trainer milestones, and egg hatching!
-    setMeta((prev) => {
-      let next = { ...prev };
-      if (cloned.mode === 'classic' && cloned.wave > next.highestWaveClassic) {
-        next.highestWaveClassic = cloned.wave;
-      }
-      if (cloned.mode === 'endless' && cloned.wave > next.highestWaveEndless) {
-        next.highestWaveEndless = cloned.wave;
-      }
-      // Bonus Egg Voucher every 10th wave (Boss / Gym Leader)
-      if (cloned.biomeWave === 10) {
-        next.vouchers += 1;
-      }
-      if (cloned.mode === 'classic' && cloned.wave >= 200) {
-        next.classicClears += 1;
-        next.vouchers += 5;
-      }
-      const eggTick = tickEggIncubators(next);
-      if (eggTick.hatched.length > 0) {
-        setHatchedNotices(eggTick.hatched);
-      } else {
-        setHatchedNotices([]);
-      }
-      return eggTick.meta;
-    });
+    const room = mpRoomRef.current;
+    const partnerSlot = mpRoleRef.current === 'host' ? room?.players.guest : room?.players.host;
 
-    if (cloned.mode === 'classic' && cloned.wave >= 200) {
+    // Update highest wave records, vouchers on boss/trainer milestones, Hall of Fame, and egg hatching!
+    if (!alreadyRewarded) {
+      setMeta((prev) => {
+        let next = { ...prev };
+        if (classicRun && cloned.wave > next.highestWaveClassic) {
+          next.highestWaveClassic = cloned.wave;
+        }
+        if (!classicRun && cloned.wave > next.highestWaveEndless) {
+          next.highestWaveEndless = cloned.wave;
+        }
+        // Bonus Egg Voucher every 10th wave (Boss / Gym Leader)
+        if (cloned.biomeWave === 10) {
+          next.vouchers += 1;
+        }
+        if (classicRun && cloned.wave >= 200) {
+          next.classicClears += 1;
+          next.vouchers += 5;
+          next = recordHallOfFameEntry(next, cloned, {
+            partnerName: partnerSlot?.name,
+            partnerParty: partnerSlot?.party,
+            defeatedEcho: Boolean(cloned.echoTeamSnapshot?.length),
+          });
+        }
+        const eggTick = tickEggIncubators(next);
+        if (eggTick.hatched.length > 0) {
+          setHatchedNotices(eggTick.hatched);
+        } else {
+          setHatchedNotices([]);
+        }
+        return eggTick.meta;
+      });
+    }
+
+    // HYP-161 & HYP-204: Classic runs (Solo OR 2P Co-op OR Versus) finish cleanly at Wave 200!
+    if (classicRun && cloned.wave >= 200) {
       cloned.phase = 'victory';
+      cloned.hallOfFameRecorded = true;
       setActiveRun(cloned);
+      if (mpTransportRef.current && room) {
+        mpTransportRef.current.send({ kind: 'RUN_VICTORY', wave: cloned.wave, roomCode: room.roomCode });
+      }
       return;
     }
 
@@ -1150,6 +1303,34 @@ export const App: React.FC = () => {
     setActiveRun(cloned);
   };
 
+  // Pending Full-Party Catch Replacement handlers (HYP-148)
+  const handleReplaceCaughtMember = (replaceIdx: number) => {
+    if (!activeRun || !activeRun.pendingCatch) return;
+    const cloned = structuredClone(activeRun);
+    resolvePendingCatch(cloned, replaceIdx);
+    setActiveRun(cloned);
+  };
+
+  const handleDeclineCaughtMember = () => {
+    if (!activeRun || !activeRun.pendingCatch) return;
+    const cloned = structuredClone(activeRun);
+    resolvePendingCatch(cloned, null);
+    setActiveRun(cloned);
+  };
+
+  // Manual 2P Reconnect trigger (HYP-141)
+  const handleRetryMpReconnect = () => {
+    const roomCode = activeRun?.multiplayerRoomId ?? mpRoomRef.current?.roomCode;
+    if (!roomCode) return;
+    const role = activeRun?.multiplayerRole ?? mpRoleRef.current;
+    const gName = mpGuestName ?? mpRoomRef.current?.players.guest?.name ?? 'Player 2';
+    const tr = attachMpTransport(roomCode, role, role === 'guest' ? gName : undefined);
+    setTimeout(() => {
+      tr.send({ kind: 'RESYNC_REQUEST', role });
+    }, 500);
+    flashMpToast(`Reconnecting to Room ${roomCode}...`);
+  };
+
   const handleImportSave = (bundle: SaveBundle) => {
     setMeta(bundle.meta);
     setActiveRun(bundle.activeRun);
@@ -1183,9 +1364,17 @@ export const App: React.FC = () => {
         <TitleScreen
           meta={meta}
           activeRun={activeRun && activeRun.phase !== 'gameover' && activeRun.phase !== 'victory' ? activeRun : null}
-          onContinueRun={() => setScreen('run')}
+          onContinueRun={() => {
+            if (activeRun && !activeRun.adventureMap) {
+              const migrated = structuredClone(activeRun);
+              const act = Math.max(1, Math.floor((migrated.wave - 1) / 10) + 1);
+              migrated.adventureMap = generateAdventureMap(act, migrated.biomeId, migrated.seed);
+              setActiveRun(migrated);
+            }
+            setScreen('run');
+          }}
           onNewRun={() => {
-            setDraftInitialMode('adventure');
+            setDraftInitialMode('classic');
             setScreen('draft');
           }}
           onOpenGacha={() => setShowGacha(true)}
@@ -1194,6 +1383,7 @@ export const App: React.FC = () => {
           onOpenGuide={() => setShowGuide(true)}
           onOpenMultiplayer={() => setShowMultiplayer(true)}
           onOpenAnimations={() => setShowAnimations(true)}
+          onOpenHallOfFame={() => setShowHallOfFame(true)}
           onToggleMute={() => updateSettings({ muted: !meta.settings.muted })}
           onToggleHaptics={() => updateSettings({ haptics: !meta.settings.haptics })}
           onToggleLowHpBeep={() => updateSettings({ lowHpBeep: !meta.settings.lowHpBeep })}
@@ -1290,8 +1480,17 @@ export const App: React.FC = () => {
                     <Trophy className="w-12 h-12 text-amber-400 mx-auto" />
                     <h1 className="font-pixel-title text-xl text-amber-300">CHAMPION!</h1>
                     <p className="text-xs text-slate-300">
-                      You conquered all 200 Waves of Classic Mode! (+5 Egg Vouchers awarded!)
+                      You conquered all 200 Waves of{' '}
+                      {activeRun.playerMode === 'coop' ? '2P Co-op Classic' : 'Classic Mode'}!
+                      Your winning team has been enshrined in your Personal Hall of Fame (+5 Egg Vouchers!).
                     </p>
+                    <button
+                      type="button"
+                      onClick={() => setShowHallOfFame(true)}
+                      className="pixel-btn w-full flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-500 text-white font-pixel text-xs rounded border-2 border-indigo-300"
+                    >
+                      <Trophy className="w-4 h-4 text-amber-300" /> View Personal Hall of Fame
+                    </button>
                   </>
                 ) : (
                   <>
@@ -1349,7 +1548,29 @@ export const App: React.FC = () => {
             </div>
           )}
 
-          {/* Move Learn & Evolution Modals */}
+          {/* 2P Reconnect Recovery Banner (HYP-141: never silently downgrade a 2P run to solo!) */}
+          {(activeRun.multiplayerRoomId || activeRun.playerMode === 'coop' || activeRun.playerMode === 'versus') &&
+            (mpConnStatus === 'disconnected' || mpConnStatus === 'error') && (
+              <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-[94%] max-w-md bg-amber-950/95 border-2 border-amber-400 text-amber-100 px-3.5 py-2.5 rounded-xl shadow-2xl flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="font-pixel text-[10px] text-amber-300 uppercase">
+                    2P Session Reconnecting · Room {activeRun.multiplayerRoomId ?? mpRoom?.roomCode}
+                  </div>
+                  <div className="text-[11px] text-amber-100/90 truncate">
+                    {mpStatusNote ?? 'Multiplayer progress preserved — reconnect to resume synced play.'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleRetryMpReconnect}
+                  className="shrink-0 px-3 py-1.5 rounded bg-amber-400 hover:bg-amber-300 text-slate-950 font-pixel text-[10px]"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+
+          {/* Move Learn, Evolution (HYP-145), & Full-Party Catch Replacement (HYP-148) Modals */}
           {activeMoveLearn && activeMoveLearnMon && (
             <MoveLearnModal
               pokemon={activeMoveLearnMon}
@@ -1360,10 +1581,20 @@ export const App: React.FC = () => {
           )}
           {activeEvo && activeEvoMon && (
             <EvolutionModal
+              key={`${activeEvo.pokemonUid}_${activeEvo.toSpeciesId}`}
               pokemon={activeEvoMon}
               pending={activeEvo}
               onConfirmEvolve={handleConfirmEvolve}
               onCancelEvolve={handleCancelEvolve}
+            />
+          )}
+          {activeRun.pendingCatch && pendingEvents.length === 0 && !activeMoveLearn && !activeEvo && (
+            <PartyReplacementModal
+              caughtPokemon={activeRun.pendingCatch}
+              party={activeRun.party}
+              activePartyIndex={activeRun.activePartyIndex}
+              onReplace={handleReplaceCaughtMember}
+              onDecline={handleDeclineCaughtMember}
             />
           )}
         </>
@@ -1384,6 +1615,7 @@ export const App: React.FC = () => {
       )}
       {showGuide && <GuideModal onClose={() => setShowGuide(false)} />}
       {showAnimations && <AnimationGalleryModal onClose={() => setShowAnimations(false)} />}
+      {showHallOfFame && <HallOfFameModal meta={meta} onClose={() => setShowHallOfFame(false)} />}
       {showMultiplayer && (
         <MultiplayerLobbyModal
           room={mpRoom}

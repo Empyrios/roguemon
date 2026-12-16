@@ -48,7 +48,8 @@ export type TransportPacket =
   | { kind: 'JOIN_REQUEST'; guestName: string }
   | { kind: 'JOIN_DECLINED'; reason: string }
   | { kind: 'READY_TOGGLE'; role: 'host' | 'guest'; ready: boolean }
-  | { kind: 'LAUNCH_RUN'; mode: MultiplayerMode; sharedSeed: number; roomCode: string }
+  | { kind: 'LAUNCH_RUN'; mode: MultiplayerMode; coopSubMode?: 'classic' | 'endless'; sharedSeed: number; roomCode: string }
+  | { kind: 'RUN_VICTORY'; wave: number; roomCode: string }
   | { kind: 'PLAYER_STATE'; payload: PlayerSyncPayload }
   | { kind: 'ROUTE_VOTE'; role: 'host' | 'guest'; nodeId: string; nodeLabel: string }
   | { kind: 'TRADE_OFFER'; offer: TradeOfferPayload }

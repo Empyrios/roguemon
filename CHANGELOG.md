@@ -1,5 +1,15 @@
 # Roguemon Changelog
 
+## [1.1.0] — 2026-12-16
+### Added & Fixed (HYP-141..145, HYP-148, HYP-159..163, HYP-168..169, HYP-202, HYP-204, HYP-236, HYP-238)
+- **2P Run Preservation & Reconnect (`HYP-141`)**: Persists `MultiplayerSessionSnapshot` (room code, role, room state, active Co-op battle), auto-reconnects on resume, re-syncs mid-battle/victory states, and shows a recoverable reconnect banner instead of downgrading to solo.
+- **2P Classic Wave 200 Completion (`HYP-161`)**: Separates `progressionMode` (`classic` | `endless`) from `playerMode` (`solo` | `coop` | `versus`), finishes Classic runs cleanly at Wave 200, and syncs `RUN_VICTORY` across both clients.
+- **Adventure Map Unification (`HYP-204`)**: All run modes (Classic, Endless, Co-op, Versus) now progress through the branching Adventure Map with seamless legacy save migration.
+- **Personal Hall of Fame & Wave 200 Echo Boss (`HYP-168`, `HYP-169`)**: Immutable, idempotent Hall of Fame snapshots with an in-game inspector (`HallOfFameModal`) and Wave 200 Echo Champion finale.
+- **Dedicated Team-Wide Relic Inventory (`HYP-202`) & Full-Team Incentives (`HYP-160`)**: 12 stackable Team Relics (6 slots), live Team Cohesion bonuses, generous bench EXP, Baton Amulet switch boosts, and soft-capped extreme single-mon item stacking.
+- **Functional Enemy Held Items (`HYP-163`) & Late-Game Threat Scaling (`HYP-162`)**: Deterministic wave-scaled enemy held-item loadouts, smarter wave-aware Enemy AI, and Wave 60+ Classic / Wave 201+ Endless threat scaling.
+- **Battle Polish (`HYP-142`, `HYP-143`, `HYP-144`, `HYP-145`, `HYP-148`, `HYP-159`, `HYP-236`, `HYP-238`)**: Synchronized full move-animation playback, unobstructed responsive Battle/Co-op HP HUDs, Multi-Hit Lens tracking & 2P Co-op support, explicit Continue action after evolution, full-party catch replacement modal, cohesive 2D Gen 5 sprite normalization, focus-visible styling, and 6 new signature move animation styles.
+
 ## [2.0.0-expansion] — `feat/major-expansion` (Isolated Development Branch)
 
 ### Added

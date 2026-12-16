@@ -318,6 +318,52 @@ export interface LootOption {
 }
 
 export type RunMode = 'classic' | 'endless' | 'adventure' | 'coop' | 'versus';
+export type ProgressionMode = 'classic' | 'endless';
+export type PlayerMode = 'solo' | 'coop' | 'versus';
+
+export interface RelicStack {
+  relicId: string;
+  count: number;
+}
+
+export interface ChampionPokemonSnapshot {
+  speciesId: number;
+  nickname?: string;
+  level: number;
+  maxHp: number;
+  stats: BaseStats;
+  ivs: BaseStats;
+  natureId: string;
+  abilityId: string;
+  passiveUnlocked: boolean;
+  gender: Gender;
+  shiny: boolean;
+  shinyTier?: ShinyTier;
+  customFormId?: CustomFormId;
+  typeOverrides?: PokemonType[];
+  statMultipliers?: Partial<Record<StatKey, number>>;
+  moves: string[];
+  heldItems: HeldItemStack[];
+  fusion?: FusionData;
+  teraType?: PokemonType;
+}
+
+export interface HallOfFameEntry {
+  id: string;
+  runId: string;
+  completedAt: number;
+  progressionMode: ProgressionMode;
+  playerMode: PlayerMode;
+  seed: number;
+  wavesCleared: number;
+  pokemonCaught: number;
+  goldFinal: number;
+  durationMs: number;
+  partnerName?: string;
+  defeatedEcho?: boolean;
+  relics: RelicStack[];
+  team: ChampionPokemonSnapshot[];
+}
 
 export type TransformationType =
   | 'mega'
@@ -467,6 +513,8 @@ export interface RunState {
   startedAt: number;
   updatedAt: number;
   // Major Expansion optional state (preserves 100% backwards compatibility with v1 saves)
+  progressionMode?: ProgressionMode;
+  playerMode?: PlayerMode;
   adventureMap?: AdventureMapState;
   activeEvent?: ActiveEventState | null;
   seenEventIds?: string[];
@@ -478,6 +526,17 @@ export interface RunState {
   pvpLosses?: number;
   pvpStreak?: number;
   multiplayerRoomId?: string;
+  multiplayerRole?: 'host' | 'guest';
+  // P1/P2 systems: team relics, full-party catch replacement, Echo finale snapshot, team synergy
+  relics?: RelicStack[];
+  pendingCatch?: PokemonInstance | null;
+  echoTeamSnapshot?: ChampionPokemonSnapshot[];
+  echoSourceHallId?: string;
+  echoSourceLabel?: string;
+  completedRewardWaves?: number[];
+  hallOfFameRecorded?: boolean;
+  switchCountThisBattle?: number;
+  participantsThisBattle?: string[];
 }
 
 export type EggTier = 'common' | 'rare' | 'epic' | 'legendary' | 'manaphy';
@@ -515,6 +574,7 @@ export interface MetaSave {
   classicClears: number;
   totalRuns: number;
   totalCaught: number;
+  hallOfFame?: HallOfFameEntry[];
   settings: {
     muted: boolean;
     volume: number;
