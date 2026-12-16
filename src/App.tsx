@@ -32,6 +32,7 @@ import {
   transferHeldItem,
 } from './engine/runEngine';
 import { generateAdventureMap } from './engine/mapGenerator';
+import { advanceRunQuest, resolveSpecialMapNode } from './engine/mapEncounters';
 import { resolveEventChoice, selectRandomEvent } from './engine/eventEngine';
 import { fusePartyPokemon, unfusePartyPokemon } from './engine/fusionEngine';
 import { prepareRivalEncounter } from './engine/rivalEngine';
@@ -1002,18 +1003,36 @@ export const App: React.FC = () => {
         break;
       }
       case 'trainer':
-      case 'elite': {
+      case 'elite':
+      case 'battle_arena': {
         ensureValidActivePartyIndex(cloned);
         clearBattleTransformations(cloned);
         if (!tryStartSyncedCoopBattle(cloned, 'trainer')) {
-          const enc = generateEncounter(cloned.wave, biome, rng, false, 0, 'trainer');
+          const enc = generateEncounter(cloned.wave, biome, rng, false, 0, 'trainer', undefined, undefined, cloned.runConfig);
           cloned.encounter = enc;
           if (node.type === 'elite') {
             cloned.encounter.trainerTitle = 'Elite Ace';
+          } else if (node.type === 'battle_arena') {
+            cloned.encounter.trainerTitle = 'Arena Champion';
+            cloned.gold += 250;
           }
           cloned.rngState = rng.state;
           cloned.phase = 'battle';
         }
+        break;
+      }
+      case 'rest_camp':
+      case 'black_market':
+      case 'ancient_vault':
+      case 'observatory':
+      case 'auction_house':
+      case 'research_facility': {
+        const res = resolveSpecialMapNode(cloned, node.type);
+        const questMsg = advanceRunQuest(cloned);
+        cloned.phase = res.nextPhase;
+        audio.playConfirm();
+        setBiomeBanner(questMsg ? `${res.banner} · ${questMsg}` : res.banner);
+        setTimeout(() => setBiomeBanner(null), 3200);
         break;
       }
       case 'boss': {

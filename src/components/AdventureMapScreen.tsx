@@ -62,10 +62,15 @@ export const AdventureMapScreen: React.FC<AdventureMapScreenProps> = ({
             <div className="font-pixel text-xs sm:text-sm text-white truncate">
               ACT {map.act} · {biome.name}
             </div>
-            <div className="text-[10px] text-slate-400 flex items-center gap-2">
+            <div className="text-[10px] text-slate-400 flex items-center gap-2 flex-wrap">
               <span>Wave {run.wave}</span>
               <span>Cap Lv.{run.levelCap}</span>
               {run.rival && <span className="text-rose-300">Rival: {run.rival.name}</span>}
+              {run.activeQuest && !run.activeQuest.completed && (
+                <span className="text-amber-300">
+                  📜 {run.activeQuest.title} ({run.activeQuest.progress}/{run.activeQuest.targetCount})
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -103,7 +108,15 @@ export const AdventureMapScreen: React.FC<AdventureMapScreenProps> = ({
       {/* Main Interactive Map Canvas */}
       <div className="relative z-10 flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
         <div className="flex-1 min-h-0 overflow-y-auto p-3 flex justify-center">
-          <div className="relative w-full max-w-2xl min-h-[620px] h-full bg-slate-950/60 border-2 border-slate-800 rounded-xl overflow-hidden shadow-2xl">
+          <div className="relative w-full max-w-2xl min-h-[620px] h-full bg-gradient-to-b from-amber-950/25 via-slate-950/75 to-amber-950/25 border-2 border-amber-500/40 rounded-xl overflow-hidden shadow-[0_0_40px_rgba(245,158,11,0.12)]">
+            {/* Illustrated Fantasy Cartographic Compass Watermark (HYP-156) */}
+            <div
+              className="absolute inset-0 pointer-events-none opacity-10"
+              style={{
+                backgroundImage:
+                  'radial-gradient(circle at 50% 50%, rgba(251,191,36,0.35) 0%, transparent 55%), repeating-linear-gradient(45deg, rgba(251,191,36,0.08) 0px, rgba(251,191,36,0.08) 1px, transparent 1px, transparent 28px)',
+              }}
+            />
             {/* SVG Connection Paths */}
             <svg className="absolute inset-0 w-full h-full pointer-events-none">
               {map.nodes.map((node) => {

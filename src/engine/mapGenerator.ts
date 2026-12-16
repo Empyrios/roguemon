@@ -83,6 +83,55 @@ export const NODE_META: Record<
     border: 'border-sky-300',
     description: 'Transition to a new Biome with a full party heal!',
   },
+  rest_camp: {
+    label: 'Rest Camp',
+    icon: '⛺',
+    color: 'bg-teal-950/90 text-teal-200',
+    border: 'border-teal-400',
+    description: 'Rest Camp — recover 60% party HP/PP and sharpen team spirit (+1 Atk/SpA next battle).',
+  },
+  black_market: {
+    label: 'Black Market',
+    icon: '🕶️',
+    color: 'bg-zinc-950/95 text-rose-200',
+    border: 'border-rose-500',
+    description: 'Black Market — pay HP or Gold for rare Rogue/Master items & Cursed power.',
+  },
+  ancient_vault: {
+    label: 'Ancient Vault',
+    icon: '🏛️',
+    color: 'bg-amber-950/95 text-amber-200',
+    border: 'border-amber-300',
+    description: 'Ancient Vault — guaranteed Team Relic & ancient Gold cache!',
+  },
+  observatory: {
+    label: 'Observatory',
+    icon: '🔭',
+    color: 'bg-indigo-950/95 text-sky-200',
+    border: 'border-sky-400',
+    description: 'Starlight Observatory — activates Lure (+5 waves) & grants Treasure Clue + Gold.',
+  },
+  auction_house: {
+    label: 'Auction House',
+    icon: '⚖️',
+    color: 'bg-yellow-950/95 text-yellow-200',
+    border: 'border-yellow-400',
+    description: 'Grand Auction — bid Gold on rare exclusive Merchant items & Mutators.',
+  },
+  battle_arena: {
+    label: 'Battle Arena',
+    icon: '🏟️',
+    color: 'bg-red-950/95 text-orange-200',
+    border: 'border-orange-400',
+    description: 'High-Risk Shortcut Arena — tough Champion Trainer for 2x Gold & bonus Relic!',
+  },
+  research_facility: {
+    label: 'Research Lab',
+    icon: '🧪',
+    color: 'bg-cyan-950/95 text-cyan-200',
+    border: 'border-cyan-400',
+    description: 'Research Facility — gain a DNA Splicer & boost lead IVs + passive research.',
+  },
 };
 
 function pickNodeTypeForRow(row: number, act: number, rng: SeededRng): MapNodeType {
@@ -90,30 +139,37 @@ function pickNodeTypeForRow(row: number, act: number, rng: SeededRng): MapNodeTy
   if (row === 8) return 'boss';
   if (row === 9) return 'biome_fork';
 
-  // Row 4 is a mid-act breather/strategic fork (Poké Centre, Shop, Treasure, or Mystery)
+  // Row 4 is a mid-act breather/strategic fork (Poké Centre, Rest Camp, Shop, Vault, Observatory, Mystery)
   if (row === 4) {
-    return rng.pick(['pokecenter', 'shop', 'treasure', 'mystery']);
+    return rng.pick(['pokecenter', 'rest_camp', 'shop', 'ancient_vault', 'observatory', 'mystery']);
   }
 
-  // Row 6 features Rival checkpoint on every act!
+  // Row 6 features Rival checkpoint (rarer & stronger — HYP-157) or special landmark!
   if (row === 6) {
-    return rng.chance(0.55) ? 'rival' : rng.pick(['elite', 'mystery', 'pokecenter']);
+    if (rng.chance(0.32)) return 'rival';
+    return rng.pick(['battle_arena', 'elite', 'black_market', 'research_facility', 'auction_house']);
   }
 
   // Row 7 pre-boss prep
   if (row === 7) {
-    return rng.pick(['pokecenter', 'shop', 'elite', 'secret']);
+    return rng.pick(['pokecenter', 'rest_camp', 'shop', 'ancient_vault', 'secret']);
   }
 
   // Standard strategic rows (1, 2, 3, 5)
   const r = rng.next();
-  if (r < 0.06) return 'secret';
-  if (r < 0.24) return 'mystery';
-  if (r < 0.36) return 'treasure';
-  if (r < 0.48) return 'shop';
-  if (r < 0.58) return 'pokecenter';
-  if (r < 0.72) return 'trainer';
-  if (r < 0.82 && act >= 1 && row >= 3) return 'elite';
+  if (r < 0.05) return 'secret';
+  if (r < 0.11) return 'rest_camp';
+  if (r < 0.16) return 'black_market';
+  if (r < 0.21) return 'observatory';
+  if (r < 0.26) return 'research_facility';
+  if (r < 0.31) return 'auction_house';
+  if (r < 0.36) return 'ancient_vault';
+  if (r < 0.48) return 'mystery';
+  if (r < 0.56) return 'treasure';
+  if (r < 0.64) return 'shop';
+  if (r < 0.72) return 'pokecenter';
+  if (r < 0.82) return 'trainer';
+  if (r < 0.89 && act >= 1 && row >= 3) return 'battle_arena';
   return 'wild';
 }
 
