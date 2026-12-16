@@ -96,7 +96,9 @@ import {
 } from './data/metaProgression';
 import { HallOfFameModal } from './components/HallOfFameModal';
 import { MetaProgressionModal } from './components/MetaProgressionModal';
+import { ItemEncyclopediaModal } from './components/ItemEncyclopediaModal';
 import { PrivacyAndTrustModal } from './components/PrivacyAndTrustModal';
+import { craftForgeRecipe } from './data/contentExpansion';
 import { EggGachaModal } from './components/EggGachaModal';
 import { PokedexModal } from './components/PokedexModal';
 import { SaveBackupModal } from './components/SaveBackupModal';
@@ -120,6 +122,7 @@ export const App: React.FC = () => {
   const [showMultiplayer, setShowMultiplayer] = useState(false);
   const [showHallOfFame, setShowHallOfFame] = useState(false);
   const [showMetaTree, setShowMetaTree] = useState(false);
+  const [showEncyclopedia, setShowEncyclopedia] = useState(false);
   const [showPrivacy, setShowPrivacy] = useState(false);
   const [draftInitialMode, setDraftInitialMode] = useState<RunMode>('classic');
   const [pendingMpSeed, setPendingMpSeed] = useState<{
@@ -1536,6 +1539,7 @@ export const App: React.FC = () => {
               onReroll={handleReroll}
               onTransferItem={handleTransferItem}
               onSelectLead={handleSelectLead}
+              onOpenForge={() => setShowEncyclopedia(true)}
               onSkipToNextWave={() => handleAdvanceWave()}
             />
           )}
@@ -1686,6 +1690,19 @@ export const App: React.FC = () => {
       {showHallOfFame && <HallOfFameModal meta={meta} onClose={() => setShowHallOfFame(false)} />}
       {showMetaTree && (
         <MetaProgressionModal meta={meta} onUpdateMeta={setMeta} onClose={() => setShowMetaTree(false)} />
+      )}
+      {showEncyclopedia && (
+        <ItemEncyclopediaModal
+          run={activeRun}
+          onCraftRecipe={(partyIdx, recipeId) => {
+            if (!activeRun) return { ok: false, message: 'Start a run to forge items.' };
+            const cloned = structuredClone(activeRun);
+            const res = craftForgeRecipe(cloned, partyIdx, recipeId);
+            if (res.ok) setActiveRun(cloned);
+            return res;
+          }}
+          onClose={() => setShowEncyclopedia(false)}
+        />
       )}
       {showPrivacy && (
         <PrivacyAndTrustModal

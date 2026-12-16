@@ -19,6 +19,7 @@ interface ShopScreenProps {
   onReroll: () => boolean;
   onTransferItem: (fromIdx: number, toIdx: number, itemId: string) => void;
   onSelectLead: (partyIndex: number) => void;
+  onOpenForge?: () => void;
   onSkipToNextWave: () => void;
 }
 
@@ -30,6 +31,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
   onReroll,
   onTransferItem,
   onSelectLead,
+  onOpenForge,
   onSkipToNextWave,
 }) => {
   const [selectedPartyIdx, setSelectedPartyIdx] = useState(run.activePartyIndex);
@@ -81,6 +83,18 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
           </div>
         </div>
         <div className="flex items-center gap-2">
+          {onOpenForge && (
+            <button
+              type="button"
+              onClick={() => {
+                audio.playBlip();
+                onOpenForge();
+              }}
+              className="min-h-[40px] px-2.5 rounded bg-indigo-900/70 hover:bg-indigo-800 border border-indigo-400/60 font-pixel text-[10px] text-indigo-200"
+            >
+              🔨 Forge
+            </button>
+          )}
           <div className="flex items-center gap-1.5 bg-amber-500/15 border border-amber-400/60 px-2.5 py-1 rounded font-pixel text-xs text-amber-300">
             <Coins className="w-4 h-4" />
             {run.gold}G

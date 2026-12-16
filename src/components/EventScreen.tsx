@@ -79,6 +79,17 @@ export const EventScreen: React.FC<EventScreenProps> = ({ run, onChoose, onConti
                 </button>
               );
             })}
+            {/* Allow skipping unwanted secret/mystery events cleanly (HYP-149) */}
+            <button
+              type="button"
+              onClick={() => {
+                audio.playCancel();
+                onContinue();
+              }}
+              className="pixel-btn w-full text-center bg-slate-900 hover:bg-slate-800 border border-slate-700 rounded-lg py-2 font-pixel text-[10px] text-slate-400"
+            >
+              Leave / Skip Event
+            </button>
           </div>
         ) : (
           <div className="space-y-3">

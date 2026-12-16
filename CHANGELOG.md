@@ -1,5 +1,13 @@
 # Roguemon Changelog
 
+## [1.4.0] — 2026-12-16
+### Deep Content, Item Forge, Boss Phases & Battle QoL (HYP-146, 149, 158, 165, 167, 170, 171, 193, 194, 196, 198, 205, 206)
+- **8-Tier Standardised Item Rarities, Cursed Items, Set Bonuses & Divine Pacts (`HYP-158`, `HYP-165`, `HYP-170`, `HYP-205`)**: Standardised 8-tier rarity scale, 4 Item Set Synergies (*Vampiric Lord*, *Precision Striker*, *Iron Citadel*, *Gilded Baron*), and Cursed/Divine Pacts in `src/data/contentExpansion.ts`.
+- **Biome Environmental Battle Modifiers (`HYP-171`)**: All 16 biomes now apply thematic elemental battle modifiers.
+- **Multi-Phase Boss Enrage (`HYP-167`)**: Bosses breaking half shields trigger a telegraphed Phase 2 Enrage surge.
+- **Item Forge Crafting & Searchable Item Encyclopaedia (`HYP-198`, `HYP-206`)**: Added `ItemEncyclopediaModal` with live item search, category filtering, Relic/Set/Pact browser, and deterministic Item Forge crafting accessible from the Post-Wave Shop.
+- **Battle QoL (`HYP-149`, `HYP-193`, `HYP-194`, `HYP-196`)**: Added live move damage previews (`~min–max`) in Fight menu, optional safe **AUTO** battle toggle for wild waves (auto-pauses on low HP/Bosses), and a **Leave / Skip Event** action on secret/mystery events.
+
 ## [1.3.0] — 2026-12-16
 ### Meta-Progression & Replayability Wave (HYP-116, HYP-185..190, HYP-197, HYP-229, HYP-232, HYP-234, HYP-235)
 - **Permanent Player Skill Tree (`HYP-116`)**: 12 upgradeable skill nodes across Offense, Tactics, and Fortune branches funded by wave-earned Meta Shards, with in-game `MetaProgressionModal`.

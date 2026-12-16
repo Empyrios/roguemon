@@ -19,6 +19,7 @@ import {
   getSoftCappedStacks,
   getTeamSynergySummary,
 } from '../data/relics';
+import { getActiveItemSets, getBiomeTypeModifier } from '../data/contentExpansion';
 import { DARK_BIOMES } from '../data/biomes';
 import { revertTransformationOnFaint, tickBattleTransformation } from './transformationEngine';
 import { SeededRng } from './prng';
@@ -715,14 +716,20 @@ function executeSingleAttack(
     const res = calculateDamage(attacker, defender, move, rng, powerScale);
     lastEffectiveness = res.effectiveness;
 
-    // Apply Team Cohesion, Team Relics, Meta Skill Tree & Challenge Modifiers (HYP-160, HYP-202, HYP-116, HYP-188)
+    // Apply Team Cohesion, Team Relics, Meta Skill Tree, Challenge Modifiers, Biome Modifiers & Item Sets (v1.4.0)
     if (res.damage > 0) {
       const synergy = getTeamSynergySummary(state);
       const metaB = state.metaBonuses;
       const mods = state.runConfig?.modifiers ?? [];
       const glassMult = mods.includes('glass_cannon') ? 1.35 : 1.0;
+      const biomeMult = getBiomeTypeModifier(state.biomeId, move.type);
+      const atkSets = getActiveItemSets(attacker);
+      const defSets = getActiveItemSets(defender);
+      const atkSetMult = atkSets.reduce((m, s) => m * (s.offenseMult ?? 1), 1);
+      const defSetMult = defSets.reduce((m, s) => m * (s.defenseMult ?? 1), 1);
+
       if (attackerSide === 'player') {
-        let mult = synergy.offenseMultiplier * (metaB?.offenseMult ?? 1) * glassMult;
+        let mult = synergy.offenseMultiplier * (metaB?.offenseMult ?? 1) * glassMult * biomeMult * atkSetMult * defSetMult;
         if (defender.isBoss || state.encounter.type === 'trainer') {
           mult *= synergy.bossDamageMultiplier * (metaB?.bossMult ?? 1);
         }
@@ -735,7 +742,7 @@ function executeSingleAttack(
         }
         res.damage = Math.max(1, Math.round(res.damage * mult));
       } else {
-        const defMult = synergy.damageTakenMultiplier * (metaB?.defenseMult ?? 1) * glassMult;
+        const defMult = synergy.damageTakenMultiplier * (metaB?.defenseMult ?? 1) * glassMult * biomeMult * atkSetMult * defSetMult;
         res.damage = Math.max(1, Math.round(res.damage * defMult));
       }
     }
@@ -824,6 +831,29 @@ function executeSingleAttack(
             ? `${defName}'s final Boss Shield shattered! It can now be caught!`
             : `${defName}'s Boss Shield broke! (${defender.bossShields} remaining)`,
       });
+      // Multi-Phase Boss Mechanic (HYP-167): mid/late-game bosses (Wave 30+) enter Phase 2 Enrage at half shields!
+      if (
+        state.wave >= 30 &&
+        defender.isBoss &&
+        defender.bossMaxShields &&
+        defender.bossMaxShields >= 2 &&
+        defender.bossShields === Math.floor(defender.bossMaxShields / 2) &&
+        defender.statStages.atk < 1 &&
+        defender.statStages.spa < 1
+      ) {
+        const aRes = applyStatStageDelta(defender, 'atk', 1);
+        const sRes = applyStatStageDelta(defender, 'spa', 1);
+        if (aRes.appliedDelta > 0) {
+          events.push({ type: 'STAT_STAGE', targetSide: defenderSide, targetUid: defender.uid, stat: 'atk', delta: aRes.appliedDelta, newStage: aRes.newStage });
+        }
+        if (sRes.appliedDelta > 0) {
+          events.push({ type: 'STAT_STAGE', targetSide: defenderSide, targetUid: defender.uid, stat: 'spa', delta: sRes.appliedDelta, newStage: sRes.newStage });
+        }
+        events.push({
+          type: 'MESSAGE',
+          text: `${defName} entered PHASE 2 ENRAGE! Its offensive power surged!`,
+        });
+      }
     }
 
     checkHeldBerries(defender, defenderSide, events);
@@ -1227,6 +1257,30 @@ function applyEndOfTurnEffects(
 }
 
 /** Resolve one full turn of battle (mutates a cloned RunState passed in, returns BattleEvent[]) */
+/**
+ * Deterministic Battle Damage Preview helper (HYP-193): estimates min-max non-crit damage for UI display.
+ */
+export function estimateMoveDamageRange(
+  attacker: PokemonInstance,
+  defender: PokemonInstance,
+  move: MoveDef,
+  biomeId: RunState['biomeId']
+): { min: number; max: number; effectiveness: number } | null {
+  if (move.category === 'status' || move.power <= 0) return null;
+  const rng = new SeededRng(12345);
+  const sample = calculateDamage(attacker, defender, move, rng, 1.0);
+  if (sample.effectiveness === 0 || sample.absorbed) {
+    return { min: 0, max: 0, effectiveness: 0 };
+  }
+  const biomeMult = getBiomeTypeModifier(biomeId, move.type);
+  const base = Math.max(1, Math.round((sample.isCrit ? sample.damage / 1.5 : sample.damage) * biomeMult));
+  return {
+    min: Math.max(1, Math.floor(base * 0.88)),
+    max: Math.max(1, Math.ceil(base * 1.08)),
+    effectiveness: sample.effectiveness,
+  };
+}
+
 export function resolveBattleTurn(state: RunState, action: BattleAction): TurnResolutionResult {
   const rng = new SeededRng(state.rngState);
   const events: BattleEvent[] = [{ type: 'TURN_START', turn: state.wave }];
