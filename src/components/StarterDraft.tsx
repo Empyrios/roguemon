@@ -28,12 +28,12 @@ const MAX_PARTY = 6;
 
 export const StarterDraft: React.FC<StarterDraftProps> = ({
   meta,
-  initialMode = 'adventure',
+  initialMode = 'classic',
   onUpdateMeta,
   onStartRun,
   onBack,
 }) => {
-  const [mode, setMode] = useState<RunMode>(initialMode);
+  const [mode, setMode] = useState<RunMode>(initialMode === 'adventure' ? 'classic' : initialMode);
   const [query, setQuery] = useState('');
   const [genFilter, setGenFilter] = useState<number>(0); // 0 = All Gens
   const [showLocked, setShowLocked] = useState(false);
@@ -205,24 +205,22 @@ export const StarterDraft: React.FC<StarterDraftProps> = ({
           </div>
         ) : (
           <div className="flex items-center gap-1 bg-slate-950 p-1 rounded border border-slate-800">
-            {(['adventure', 'classic', 'endless'] as const).map((m) => (
+            {(['classic', 'endless'] as const).map((m) => (
               <button
                 key={m}
                 onClick={() => {
                   audio.playBlip();
                   setMode(m);
                 }}
-                className={`px-2 py-1.5 rounded font-pixel text-[10px] uppercase ${
+                className={`px-2.5 py-1.5 rounded font-pixel text-[10px] uppercase ${
                   mode === m
-                    ? m === 'adventure'
-                      ? 'bg-emerald-500 text-slate-950'
-                      : m === 'classic'
-                        ? 'bg-amber-500 text-slate-950'
-                        : 'bg-fuchsia-500 text-slate-950'
+                    ? m === 'classic'
+                      ? 'bg-amber-500 text-slate-950'
+                      : 'bg-fuchsia-500 text-slate-950'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
-                {m === 'adventure' ? 'Adventure Map' : m === 'classic' ? 'Classic' : 'Endless'}
+                {m === 'classic' ? 'Classic · 200W Map' : 'Endless · ∞ Map'}
               </button>
             ))}
           </div>

@@ -40,6 +40,7 @@ import { SpriteImage } from './SpriteImage';
 import { TypeBadge } from './TypeBadge';
 import { BattleBackdrop, BattlePad } from './BattleBackdrop';
 import { ActiveMoveAnim, MoveAnimationLayer } from './MoveAnimationLayer';
+import { getEffectiveMoveAnimMs } from '../data/moveAnimations';
 import { MoveInspectModal, PokemonInspectModal } from './InspectModal';
 import { audio } from '../services/audio';
 import { haptics } from '../services/haptics';
@@ -281,21 +282,42 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
             await wait(520);
             break;
 
-          case 'MOVE_USED':
-            setLogText(`${ev.side === 'player' ? playerSp.name : enemySp.name} used ${ev.moveName}!`);
+          case 'MOVE_USED': {
+            const animMs = getEffectiveMoveAnimMs(
+              ev.moveId,
+              meta.settings.battleSpeed,
+              Boolean(meta.settings.reducedMotion),
+              Boolean(meta.settings.skipAnimations)
+            );
+            setLogText(`${ev.side === 'player' ? playerDisplayName : enemyDisplayName} used ${ev.moveName}!`);
             if (!meta.settings.skipAnimations) {
               setActiveMoveAnim({ key: ++floatIdRef.current, moveId: ev.moveId, side: ev.side });
             }
+            const lungeMs = Math.max(90, Math.round(animMs * 0.36));
+            const restMs = Math.max(40, animMs - lungeMs);
             if (ev.side === 'player') {
               setPlayerLunge(true);
-              await wait(240);
+              await new Promise((r) => setTimeout(r, lungeMs));
+              if (cancelled) return;
               setPlayerLunge(false);
             } else {
               setEnemyLunge(true);
-              await wait(240);
+              await new Promise((r) => setTimeout(r, lungeMs));
+              if (cancelled) return;
               setEnemyLunge(false);
             }
+            // Wait for the full move animation to finish recognisably before advancing (HYP-142)
+            await new Promise((r) => setTimeout(r, restMs + 35));
+            if (cancelled) return;
             setActiveMoveAnim(null);
+            break;
+          }
+
+          case 'ITEM_TRIGGER':
+            setLogText(ev.text);
+            audio.playBlip();
+            pushFloat(ev.side, ev.itemName.toUpperCase(), 'text-amber-300');
+            await wait(340);
             break;
 
           case 'TRANSFORM':
@@ -616,9 +638,9 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
             </div>
           )}
 
-          {/* ENEMY HUD PLATE (Top-Left, angled PokéRogue style) */}
-          <div className="z-10 max-w-[270px] sm:max-w-[310px] w-[72%]">
-            <div className="hud-plate-enemy bg-slate-950/88 border-l-4 border-y-2 border-r-2 border-rose-500/80 pl-2.5 pr-5 py-2 shadow-lg">
+          {/* ENEMY HUD PLATE (Top-Left, z-20 above sprites so HP is never obscured — HYP-143) */}
+          <div className="relative z-20 shrink-0 max-w-[275px] sm:max-w-[320px] w-[78%] sm:w-[72%]">
+            <div className="hud-plate-enemy bg-slate-950/92 border-l-4 border-y-2 border-r-2 border-rose-500/85 pl-2.5 pr-4 py-1.5 sm:py-2 shadow-lg">
               <div className="flex items-center justify-between gap-1">
                 <div className="flex items-center gap-1 min-w-0">
                   <span className="font-pixel text-xs sm:text-sm text-white truncate">{enemyDisplayName}</span>
@@ -688,10 +710,22 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                   })}
               </div>
 
-              {/* Enemy Pixel-Font HP Readout */}
-              <div className="flex items-center justify-between text-[10px] font-pixel text-slate-200 mt-1">
-                <span>HP</span>
-                <span>{enemy.hp}/{enemy.maxHp}</span>
+              {/* Enemy Pixel-Font HP Readout + Visible Held Items (HYP-143 & HYP-163) */}
+              <div className="flex items-center justify-between gap-2 text-[10px] font-pixel text-slate-100 mt-1">
+                <div className="flex items-center gap-1 min-w-0 overflow-x-auto">
+                  <span className="text-slate-300 shrink-0">HP</span>
+                  {enemy.heldItems.slice(0, 4).map((h) => (
+                    <span
+                      key={h.itemId}
+                      title={`Foe holds ${getItem(h.itemId).name} x${h.count}: ${getItem(h.itemId).description}`}
+                      className="text-[10px] shrink-0"
+                    >
+                      {getItem(h.itemId).icon}
+                      {h.count > 1 ? h.count : ''}
+                    </span>
+                  ))}
+                </div>
+                <span className="shrink-0 tabular-nums">{enemy.hp}/{enemy.maxHp}</span>
               </div>
 
               {/* Boss Shield Pips */}
@@ -708,8 +742,8 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
             </div>
           </div>
 
-          {/* SPRITE ARENA (Middle) */}
-          <div className="relative flex-1 flex items-center justify-between px-4 sm:px-10">
+          {/* SPRITE ARENA (Middle, strictly bounded between HUD plates) */}
+          <div className="relative flex-1 min-h-0 flex items-center justify-between px-3 sm:px-10 py-1">
             {/* Player Platform & Back Sprite (Bottom-Left) + Visible Enchantment Aura */}
             <div className="relative self-end pb-1 sm:pb-3">
               <BattlePad biomeId={run.biomeId} size="player" />
@@ -746,7 +780,8 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                   shinyTier={player.shinyTier}
                   customFormId={player.customFormId}
                   activeTransform={player.activeTransform}
-                  className="w-32 h-32 sm:w-44 sm:h-44 drop-shadow-[0_6px_8px_rgba(0,0,0,0.65)]"
+                  reducedMotion={Boolean(meta.settings.reducedMotion)}
+                  className="w-24 h-24 sm:w-36 sm:h-36 md:w-40 md:h-40 drop-shadow-[0_6px_8px_rgba(0,0,0,0.65)]"
                 />
               </motion.div>
               {/* Visible Enchantment Rune Strip under Player Sprite */}
@@ -838,7 +873,8 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                       shinyTier={enemy.shinyTier}
                       customFormId={enemy.customFormId}
                       activeTransform={enemy.activeTransform}
-                      className="w-28 h-28 sm:w-40 sm:h-40 drop-shadow-[0_6px_8px_rgba(0,0,0,0.65)]"
+                      reducedMotion={Boolean(meta.settings.reducedMotion)}
+                      className="w-24 h-24 sm:w-34 sm:h-34 md:w-38 md:h-38 drop-shadow-[0_6px_8px_rgba(0,0,0,0.65)]"
                     />
                   </motion.div>
                 </div>
@@ -864,9 +900,9 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
             </div>
           </div>
 
-          {/* PLAYER HUD PLATE (Bottom-Right, angled PokéRogue style) */}
-          <div className="z-10 self-end max-w-[285px] sm:max-w-[330px] w-[78%]">
-            <div className="hud-plate-player bg-slate-950/90 border-r-4 border-y-2 border-l-2 border-emerald-400/80 pl-5 pr-2.5 py-2 shadow-lg">
+          {/* PLAYER HUD PLATE (Bottom-Right, z-20 above sprites so HP is never obscured — HYP-143) */}
+          <div className="relative z-20 shrink-0 self-end max-w-[290px] sm:max-w-[335px] w-[82%] sm:w-[78%]">
+            <div className="hud-plate-player bg-slate-950/94 border-r-4 border-y-2 border-l-2 border-emerald-400/85 pl-4 pr-2.5 py-1.5 sm:py-2 shadow-lg">
               <div className="flex items-center justify-between gap-1">
                 <div className="flex items-center gap-1 min-w-0">
                   <span className="font-pixel text-xs sm:text-sm text-white truncate">{playerDisplayName}</span>

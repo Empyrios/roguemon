@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { getMoveAnimation, MoveAnimationDef } from '../data/moveAnimations';
+import { getEffectiveMoveAnimMs, getMoveAnimation, MoveAnimationDef } from '../data/moveAnimations';
 
 export interface ActiveMoveAnim {
   key: number;
@@ -19,10 +19,11 @@ export const MoveAnimationLayer: React.FC<MoveAnimationLayerProps> = ({
   reducedMotion = false,
   speedMultiplier = 1,
 }) => {
-  if (!active || reducedMotion) return null;
+  if (!active) return null;
 
   const def: MoveAnimationDef = getMoveAnimation(active.moveId);
-  const dur = Math.max(0.16, (def.durationMs / 1000) / (speedMultiplier === 4 ? 2.5 : speedMultiplier === 2 ? 1.5 : 1));
+  const effectiveSpeed: 1 | 2 | 4 = speedMultiplier === 4 ? 4 : speedMultiplier === 2 ? 2 : 1;
+  const dur = getEffectiveMoveAnimMs(active.moveId, effectiveSpeed, reducedMotion, false) / 1000;
   const fromPlayer = active.side === 'player';
 
   // Start / End normalized coordinates inside battle arena (%)
@@ -30,6 +31,31 @@ export const MoveAnimationLayer: React.FC<MoveAnimationLayerProps> = ({
   const sy = fromPlayer ? 68 : 34;
   const tx = fromPlayer ? 76 : 24;
   const ty = fromPlayer ? 34 : 68;
+
+  // Reduced-motion mode: still renders clear, low-motion targeted feedback without flashing (HYP-238 & HYP-142)
+  if (reducedMotion) {
+    const isSelfStyle =
+      def.style === 'sword_dance' || def.style === 'heal_pulse' || def.style === 'protect_shield';
+    const cx = isSelfStyle ? sx : tx;
+    const cy = isSelfStyle ? sy : ty;
+    return (
+      <div
+        key={active.key}
+        className="absolute inset-0 pointer-events-none z-30 overflow-hidden"
+        aria-hidden="true"
+      >
+        <div
+          className="absolute w-20 h-20 -ml-10 -mt-10 rounded-full border-4 opacity-80"
+          style={{
+            left: `${cx}%`,
+            top: `${cy}%`,
+            borderColor: def.primaryColor,
+            backgroundColor: `${def.secondaryColor}26`,
+          }}
+        />
+      </div>
+    );
+  }
 
   return (
     <AnimatePresence>
@@ -310,6 +336,179 @@ export const MoveAnimationLayer: React.FC<MoveAnimationLayerProps> = ({
               />
             ))}
           </>
+        )}
+
+        {/* 11. METEOR STORM (Anticipation sky glow + staggered falling meteors + shockwave — HYP-238) */}
+        {def.style === 'meteor_storm' && (
+          <>
+            {[0, 1, 2, 3].map((i) => (
+              <motion.div
+                key={i}
+                initial={{ left: `${tx - 16 + i * 9}%`, top: `-8%`, scale: 0.6, opacity: 0 }}
+                animate={{
+                  left: `${tx + (i - 1.5) * 6}%`,
+                  top: `${ty + (i % 2) * 4}%`,
+                  scale: [0.6, 1.25, 1.8],
+                  opacity: [0, 1, 1, 0],
+                }}
+                transition={{ duration: dur * 0.85, delay: i * (dur * 0.08) }}
+                className="absolute w-10 h-10 -ml-5 -mt-5 rounded-full"
+                style={{
+                  background: `radial-gradient(circle, ${def.secondaryColor} 15%, ${def.primaryColor} 70%, transparent 100%)`,
+                  boxShadow: `0 0 18px ${def.primaryColor}`,
+                }}
+              />
+            ))}
+            <motion.div
+              initial={{ left: `${tx}%`, top: `${ty}%`, scale: 0.2, opacity: 0 }}
+              animate={{ scale: [0.2, 2.3], opacity: [0, 0.9, 0] }}
+              transition={{ duration: dur * 0.6, delay: dur * 0.35 }}
+              className="absolute w-20 h-20 -ml-10 -mt-10 rounded-full border-4"
+              style={{ borderColor: def.secondaryColor }}
+            />
+          </>
+        )}
+
+        {/* 12. PSYCHIC RINGS (Concentric distortion rings + target core pulse — HYP-238) */}
+        {def.style === 'psychic_rings' && (
+          <>
+            {[0, 1, 2, 3].map((i) => (
+              <motion.div
+                key={i}
+                initial={{ left: `${sx}%`, top: `${sy}%`, scale: 0.25, opacity: 0.95 }}
+                animate={{
+                  left: `${tx}%`,
+                  top: `${ty}%`,
+                  scale: [0.3, 1.1 + i * 0.3, 1.9],
+                  opacity: [0.9, 0.95, 0],
+                }}
+                transition={{ duration: dur * 0.88, delay: i * 0.05 }}
+                className="absolute w-16 h-16 -ml-8 -mt-8 rounded-full border-[3px]"
+                style={{
+                  borderColor: i % 2 === 0 ? def.primaryColor : def.secondaryColor,
+                  boxShadow: `0 0 12px ${def.primaryColor}`,
+                }}
+              />
+            ))}
+          </>
+        )}
+
+        {/* 13. DRAGON SURGE (Spiralling twin-helix elemental burst — HYP-238) */}
+        {def.style === 'dragon_surge' && (
+          <>
+            {[0, 1, 2, 3, 4, 5].map((i) => (
+              <motion.div
+                key={i}
+                initial={{ left: `${sx}%`, top: `${sy}%`, scale: 0.4, opacity: 0 }}
+                animate={{
+                  left: [`${sx}%`, `${(sx + tx) / 2 + (i % 2 === 0 ? 10 : -10)}%`, `${tx}%`],
+                  top: [`${sy}%`, `${(sy + ty) / 2 + (i % 2 === 0 ? -10 : 10)}%`, `${ty}%`],
+                  scale: [0.5, 1.4, 0.3],
+                  opacity: [0, 1, 0],
+                }}
+                transition={{ duration: dur * 0.9, delay: i * 0.04 }}
+                className="absolute w-7 h-7 -ml-3.5 -mt-3.5 rounded-full"
+                style={{
+                  background: `radial-gradient(circle, ${def.secondaryColor}, ${def.primaryColor})`,
+                  boxShadow: `0 0 14px ${def.primaryColor}`,
+                }}
+              />
+            ))}
+          </>
+        )}
+
+        {/* 14. FROST NOVA (Radial crystalline ice burst — HYP-238) */}
+        {def.style === 'frost_nova' && (
+          <div
+            className="absolute w-28 h-28 -ml-14 -mt-14 flex items-center justify-center"
+            style={{ left: `${tx}%`, top: `${ty}%` }}
+          >
+            {[0, 60, 120, 180, 240, 300].map((deg) => (
+              <motion.div
+                key={deg}
+                initial={{ scale: 0.2, opacity: 0, rotate: deg }}
+                animate={{ scale: [0.3, 1.35, 0.9], opacity: [0, 1, 0], rotate: deg + 30 }}
+                transition={{ duration: dur }}
+                className="absolute w-2.5 h-16 rounded-full"
+                style={{
+                  background: `linear-gradient(to bottom, ${def.secondaryColor}, ${def.primaryColor})`,
+                  boxShadow: `0 0 10px ${def.primaryColor}`,
+                }}
+              />
+            ))}
+          </div>
+        )}
+
+        {/* 15. BLADE CROSS (High-impact glowing X-cleave + impact sparks — HYP-238) */}
+        {def.style === 'blade_cross' && (
+          <div
+            className="absolute w-28 h-28 -ml-14 -mt-14"
+            style={{ left: `${tx}%`, top: `${ty}%` }}
+          >
+            <svg viewBox="0 0 100 100" className="w-full h-full">
+              <motion.line
+                x1="12"
+                y1="14"
+                x2="88"
+                y2="86"
+                stroke={def.primaryColor}
+                strokeWidth="7"
+                strokeLinecap="round"
+                initial={{ pathLength: 0, opacity: 1 }}
+                animate={{ pathLength: [0, 1], opacity: [1, 1, 0] }}
+                transition={{ duration: dur * 0.75 }}
+              />
+              <motion.line
+                x1="88"
+                y1="14"
+                x2="12"
+                y2="86"
+                stroke={def.secondaryColor}
+                strokeWidth="7"
+                strokeLinecap="round"
+                initial={{ pathLength: 0, opacity: 1 }}
+                animate={{ pathLength: [0, 1], opacity: [1, 1, 0] }}
+                transition={{ duration: dur * 0.75, delay: dur * 0.14 }}
+              />
+            </svg>
+          </div>
+        )}
+
+        {/* 16. VENOM FANG (Snapping upper/lower jaws + splatter droplets — HYP-238) */}
+        {def.style === 'venom_fang' && (
+          <div
+            className="absolute w-24 h-24 -ml-12 -mt-12 flex flex-col items-center justify-center"
+            style={{ left: `${tx}%`, top: `${ty}%` }}
+          >
+            <motion.div
+              initial={{ y: -22, opacity: 0 }}
+              animate={{ y: [-22, -2, -8], opacity: [0, 1, 0] }}
+              transition={{ duration: dur }}
+              className="flex gap-2"
+            >
+              {[0, 1, 2].map((i) => (
+                <span
+                  key={i}
+                  className="w-0 h-0 border-l-[6px] border-r-[6px] border-t-[14px] border-l-transparent border-r-transparent"
+                  style={{ borderTopColor: def.secondaryColor }}
+                />
+              ))}
+            </motion.div>
+            <motion.div
+              initial={{ y: 22, opacity: 0 }}
+              animate={{ y: [22, 2, 8], opacity: [0, 1, 0] }}
+              transition={{ duration: dur }}
+              className="flex gap-2 mt-1"
+            >
+              {[0, 1, 2].map((i) => (
+                <span
+                  key={i}
+                  className="w-0 h-0 border-l-[6px] border-r-[6px] border-b-[14px] border-l-transparent border-r-transparent"
+                  style={{ borderBottomColor: def.primaryColor }}
+                />
+              ))}
+            </motion.div>
+          </div>
         )}
       </div>
     </AnimatePresence>

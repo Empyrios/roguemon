@@ -13,6 +13,12 @@ import { getMove } from '../data/moves';
 import { getTypeEffectiveness } from '../data/typesChart';
 import { getItem, ITEMS } from '../data/items';
 import { getCustomForm } from '../data/customForms';
+import {
+  applyPostBattleRelics,
+  getRelicCount,
+  getSoftCappedStacks,
+  getTeamSynergySummary,
+} from '../data/relics';
 import { DARK_BIOMES } from '../data/biomes';
 import { revertTransformationOnFaint, tickBattleTransformation } from './transformationEngine';
 import { SeededRng } from './prng';
@@ -153,7 +159,7 @@ export function getTypeBoosterMultiplier(mon: PokemonInstance, moveType: string)
       stacks += h.count;
     }
   }
-  return 1 + stacks * 0.2;
+  return 1 + getSoftCappedStacks(stacks) * 0.2;
 }
 
 export function calculateDamage(
@@ -352,11 +358,12 @@ function canApplyPrimaryStatus(target: PokemonInstance, status: Exclude<PrimaryS
   return true;
 }
 
-/** Smart Enemy AI move selector */
+/** Smart Enemy AI move selector (wave-aware tactical scoring — HYP-162) */
 export function chooseEnemyMoveIndex(
   enemy: PokemonInstance,
   player: PokemonInstance,
-  rng: SeededRng
+  rng: SeededRng,
+  wave = 1
 ): number {
   const usable = enemy.moves
     .map((slot, idx) => ({ slot, idx, def: getMove(slot.moveId) }))
@@ -366,42 +373,51 @@ export function chooseEnemyMoveIndex(
 
   const enemyTypes = getEffectiveTypes(enemy);
   const playerTypes = getEffectiveTypes(player);
+  // Late-game enemies (Wave 30+) make sharper tactical decisions with less random noise
+  const noiseScale = wave >= 80 ? 3 : wave >= 30 ? 5 : 8;
 
   let bestIdx = usable[0].idx;
   let bestScore = -999;
 
   for (const m of usable) {
-    let score = 10 + rng.next() * 8;
+    let score = 10 + rng.next() * noiseScale;
     const def = m.def;
 
     if (def.category === 'status') {
-      if (def.healRatio && enemy.hp < enemy.maxHp * 0.45) {
-        score += 75;
+      if (def.healRatio && enemy.hp < enemy.maxHp * 0.48) {
+        score += wave >= 40 ? 95 : 75;
       } else if (def.healRatio) {
-        score -= 40;
+        score -= 45;
       } else if (def.protect) {
         score += enemy.volatiles.protectStreak === 0 ? 15 : -50;
       } else if (def.statusEffect) {
-        score += canApplyPrimaryStatus(player, def.statusEffect) ? 42 : -50;
+        score += canApplyPrimaryStatus(player, def.statusEffect) ? (wave >= 40 ? 52 : 42) : -55;
       } else if (def.statChanges?.target === 'self') {
         const totalBoost = Object.values(def.statChanges.stages).reduce((a, b) => a + (b ?? 0), 0);
-        score += enemy.hp > enemy.maxHp * 0.65 ? 30 + totalBoost * 10 : -15;
+        const alreadyBoosted = enemy.statStages.atk >= 2 || enemy.statStages.spa >= 2;
+        score += !alreadyBoosted && enemy.hp > enemy.maxHp * 0.6 ? 34 + totalBoost * 12 : -20;
       } else if (def.volatileEffect === 'leech_seed') {
-        score += !player.volatiles.leechSeed && !playerTypes.includes('grass') ? 38 : -50;
+        score += !player.volatiles.leechSeed && !playerTypes.includes('grass') ? 40 : -50;
       } else {
         score += 12;
       }
     } else {
       const eff = getTypeEffectiveness(def.type, playerTypes);
       if (eff === 0) {
-        score -= 100;
+        score -= 120;
       } else {
         const stab = enemyTypes.includes(def.type) ? 1.5 : 1.0;
         const hits = def.multiHit ? (def.multiHit[0] + def.multiHit[1]) / 2 : 1;
-        const expected = def.power * hits * stab * eff * ((def.accuracy || 100) / 100);
+        const atkStat = def.category === 'physical' ? enemy.stats.atk : enemy.stats.spa;
+        const defStat = def.category === 'physical' ? player.stats.def : player.stats.spd;
+        const statRatio = Math.min(2.2, Math.max(0.5, atkStat / Math.max(1, defStat)));
+        const expected = def.power * hits * stab * eff * ((def.accuracy || 100) / 100) * (wave >= 30 ? statRatio : 1);
         score += expected * 0.65;
-        if (def.priority && def.priority > 0 && player.hp < player.maxHp * 0.25) {
-          score += 35;
+        if (eff >= 2 && wave >= 30) {
+          score += 18;
+        }
+        if (def.priority && def.priority > 0 && player.hp < player.maxHp * 0.3) {
+          score += 45;
         }
       }
     }
@@ -669,6 +685,15 @@ function executeSingleAttack(
   const triggeredEcho = echoStacks > 0 && rng.chance(Math.min(0.75, echoStacks * 0.18));
   const baseHits = move.multiHit ? rng.int(move.multiHit[0], move.multiHit[1]) : 1;
   const totalHits = baseHits + multiLensStacks + (triggeredEcho ? 1 : 0);
+  if (multiLensStacks > 0) {
+    events.push({
+      type: 'ITEM_TRIGGER',
+      side: attackerSide,
+      pokemonUid: attacker.uid,
+      itemName: 'Multi-Hit Lens',
+      text: `${atkName}'s Multi-Hit Lens added +${multiLensStacks} bonus strike${multiLensStacks > 1 ? 's' : ''}!`,
+    });
+  }
   if (triggeredEcho) {
     events.push({
       type: 'ITEM_TRIGGER',
@@ -679,6 +704,7 @@ function executeSingleAttack(
     });
   }
   let totalDamageDealt = 0;
+  let hitsLanded = 0;
   let lastEffectiveness = 1;
 
   for (let hit = 0; hit < totalHits; hit++) {
@@ -688,6 +714,20 @@ function executeSingleAttack(
 
     const res = calculateDamage(attacker, defender, move, rng, powerScale);
     lastEffectiveness = res.effectiveness;
+
+    // Apply Team Cohesion & Team Relic modifiers (HYP-160 & HYP-202)
+    if (res.damage > 0) {
+      const synergy = getTeamSynergySummary(state);
+      if (attackerSide === 'player') {
+        let mult = synergy.offenseMultiplier;
+        if (defender.isBoss || state.encounter.type === 'trainer') {
+          mult *= synergy.bossDamageMultiplier;
+        }
+        res.damage = Math.max(1, Math.round(res.damage * mult));
+      } else {
+        res.damage = Math.max(1, Math.round(res.damage * synergy.damageTakenMultiplier));
+      }
+    }
 
     if (res.absorbed) {
       const heal = Math.max(1, Math.floor(defender.maxHp * 0.25));
@@ -747,6 +787,7 @@ function executeSingleAttack(
 
     defender.hp = Math.max(0, defender.hp - dmg);
     totalDamageDealt += dmg;
+    hitsLanded += 1;
 
     events.push({
       type: 'DAMAGE',
@@ -777,8 +818,8 @@ function executeSingleAttack(
     checkHeldBerries(defender, defenderSide, events);
   }
 
-  if (totalHits > 1) {
-    events.push({ type: 'MESSAGE', text: `Hit ${totalHits} times!` });
+  if (hitsLanded > 1) {
+    events.push({ type: 'MESSAGE', text: `Hit ${hitsLanded} times!` });
   }
   if (lastEffectiveness !== 1) {
     events.push({ type: 'EFFECTIVENESS', multiplier: lastEffectiveness });
@@ -992,9 +1033,12 @@ function awardExpOnEnemyFaint(
     Math.floor((enemySp.baseExp * defeatedEnemy.level) / 4.2) * (state.encounter.type === 'trainer' ? 1.35 : defeatedEnemy.isBoss ? 1.5 : 1)
   );
 
-  // Total Exp. Share stacks across party
+  // Total Exp. Share stacks across party + Team Relic EXP Share Core (HYP-160 & HYP-202)
+  const synergy = getTeamSynergySummary(state);
   const expShareStacks = state.party.reduce((sum, p) => sum + getHeldItemCount(p, 'exp_share'), 0);
-  const inactiveShareRatio = Math.min(1.0, 0.35 + expShareStacks * 0.2);
+  // Generous baseline bench EXP (55%) so raising a full 6-mon team stays smooth and rewarding
+  const inactiveShareRatio = Math.min(1.0, 0.55 + expShareStacks * 0.18);
+  const participantBonus = (state.participantsThisBattle?.length ?? 1) >= 2 ? 1.15 : 1.0;
 
   state.party.forEach((mon, idx) => {
     if (mon.hp <= 0) return;
@@ -1003,7 +1047,10 @@ function awardExpOnEnemyFaint(
     const isActive = idx === state.activePartyIndex;
     const luckyStacks = getHeldItemCount(mon, 'lucky_egg');
     const luckyMult = 1 + luckyStacks * 0.4;
-    const gain = Math.max(1, Math.floor(baseExpYield * (isActive ? 1.0 : inactiveShareRatio) * luckyMult));
+    const gain = Math.max(
+      1,
+      Math.floor(baseExpYield * (isActive ? 1.0 : inactiveShareRatio) * luckyMult * synergy.expMultiplier * participantBonus)
+    );
 
     mon.exp += gain;
     events.push({
@@ -1242,9 +1289,14 @@ export function resolveBattleTurn(state: RunState, action: BattleAction): TurnRe
           ? 1.5
           : 1.0;
 
-    // Official-inspired catch probability
+    // Official-inspired catch probability (+ Capture Beacon relic boost)
+    const synergy = getTeamSynergySummary(state);
+    const captureBeaconStacks = getRelicCount(state, 'capture_beacon');
     const hpFactor = (3 * enemy.maxHp - 2 * enemy.hp) / (3 * enemy.maxHp);
-    const catchScore = Math.min(255, Math.max(1, hpFactor * sp.catchRate * ballMult * statusBonus));
+    const catchScore = Math.min(
+      255,
+      Math.max(1, hpFactor * sp.catchRate * ballMult * statusBonus * synergy.catchRateMultiplier)
+    );
     const caught = ballMult >= 255 || rng.chance(Math.min(0.98, Math.pow(catchScore / 255, 0.72)));
 
     const shakes = caught ? 3 : rng.int(1, 2);
@@ -1254,7 +1306,7 @@ export function resolveBattleTurn(state: RunState, action: BattleAction): TurnRe
 
     if (caught) {
       const ballCandyBonus = ball.id === 'luxury_ball' ? 2 : ball.id === 'premier_ball' ? 1 : 0;
-      const candies = (enemy.shiny ? 5 : enemy.isBoss ? 3 : 2) + ballCandyBonus;
+      const candies = (enemy.shiny ? 5 : enemy.isBoss ? 3 : 2) + ballCandyBonus + captureBeaconStacks;
       events.push({
         type: 'CAUGHT',
         speciesId: enemy.speciesId,
@@ -1269,23 +1321,30 @@ export function resolveBattleTurn(state: RunState, action: BattleAction): TurnRe
         text: `Gotcha! ${getDisplayName(enemy)} was caught! (+${candies} ${getSpecies(getBaseStarterId(enemy.speciesId)).name} Candies)`,
       });
 
-      // Add to party if room (< 6)
+      // Add to party if room (< 6); otherwise queue for player replacement choice (HYP-148)
+      const caughtMon: PokemonInstance = {
+        ...structuredClone(enemy),
+        isBoss: false,
+        bossShields: undefined,
+        bossMaxShields: undefined,
+        volatiles: createDefaultVolatiles(),
+      };
       if (state.party.length < 6) {
-        const caughtMon: PokemonInstance = {
-          ...enemy,
-          isBoss: false,
-          bossShields: undefined,
-          bossMaxShields: undefined,
-          volatiles: createDefaultVolatiles(),
-        };
         state.party.push(caughtMon);
         events.push({ type: 'MESSAGE', text: `${getDisplayName(enemy)} joined your party!` });
+      } else {
+        state.pendingCatch = caughtMon;
+        events.push({
+          type: 'MESSAGE',
+          text: `Party is full (6/6)! Choose a member to replace with ${getDisplayName(enemy)}.`,
+        });
       }
 
       awardExpOnEnemyFaint(state, enemy, events);
-      const goldEarned = 80 + state.wave * 22;
+      const goldEarned = Math.floor((80 + state.wave * 22) * synergy.goldMultiplier);
       state.gold += goldEarned;
       state.pokemonCaught += 1;
+      applyPostBattleRelics(state);
       events.push({ type: 'VICTORY', goldEarned });
       state.rngState = rng.state;
       return {
@@ -1321,13 +1380,42 @@ export function resolveBattleTurn(state: RunState, action: BattleAction): TurnRe
 
     state.activePartyIndex = targetIdx;
     player = state.party[targetIdx];
+    state.switchCountThisBattle = (state.switchCountThisBattle ?? 0) + 1;
+    if (!state.participantsThisBattle) state.participantsThisBattle = [];
+    if (!state.participantsThisBattle.includes(player.uid)) {
+      state.participantsThisBattle.push(player.uid);
+    }
     events.push({ type: 'SWITCH_IN', side: 'player', pokemonUid: player.uid, name: getDisplayName(player) });
     events.push({ type: 'MESSAGE', text: `Go! ${getDisplayName(player)}!` });
     triggerEntryAbilities(player, enemy, 'player', events);
 
+    // Voluntary tactical switch incentives (HYP-160 & HYP-202 Baton Amulet)
+    if (!wasForced) {
+      const batonStacks = getRelicCount(state, 'baton_amulet');
+      if (batonStacks > 0) {
+        const delta = Math.min(2, batonStacks);
+        const speRes = applyStatStageDelta(player, 'spe', delta);
+        const offKey = player.stats.atk >= player.stats.spa ? 'atk' : 'spa';
+        const offRes = applyStatStageDelta(player, offKey, delta);
+        if (speRes.appliedDelta > 0) {
+          events.push({ type: 'STAT_STAGE', targetSide: 'player', targetUid: player.uid, stat: 'spe', delta: speRes.appliedDelta, newStage: speRes.newStage });
+        }
+        if (offRes.appliedDelta > 0) {
+          events.push({ type: 'STAT_STAGE', targetSide: 'player', targetUid: player.uid, stat: offKey, delta: offRes.appliedDelta, newStage: offRes.newStage });
+        }
+        events.push({
+          type: 'ITEM_TRIGGER',
+          side: 'player',
+          pokemonUid: player.uid,
+          itemName: 'Baton Amulet',
+          text: `Baton Amulet energized ${getDisplayName(player)} on switch-in!`,
+        });
+      }
+    }
+
     // If voluntary mid-turn switch, enemy gets to attack
     if (!wasForced && enemy.hp > 0) {
-      const enemyMoveIdx = chooseEnemyMoveIndex(enemy, player, rng);
+      const enemyMoveIdx = chooseEnemyMoveIndex(enemy, player, rng, state.wave);
       executeSingleAttack(enemy, player, enemy.moves[enemyMoveIdx], 'enemy', rng, events, state);
       return finalizeTurn(state, rng, events);
     }
@@ -1337,9 +1425,13 @@ export function resolveBattleTurn(state: RunState, action: BattleAction): TurnRe
   }
 
   // === MOVE ACTION ===
+  if (!state.participantsThisBattle) state.participantsThisBattle = [];
+  if (!state.participantsThisBattle.includes(player.uid)) {
+    state.participantsThisBattle.push(player.uid);
+  }
   const playerMoveSlot = player.moves[action.moveIndex] ?? player.moves[0];
   const playerMoveDef = getMove(playerMoveSlot.moveId);
-  const enemyMoveIdx = chooseEnemyMoveIndex(enemy, player, rng);
+  const enemyMoveIdx = chooseEnemyMoveIndex(enemy, player, rng, state.wave);
   const enemyMoveSlot = enemy.moves[enemyMoveIdx] ?? enemy.moves[0];
   const enemyMoveDef = getMove(enemyMoveSlot.moveId);
 
@@ -1453,10 +1545,15 @@ function finalizeTurn(
       const midasStacks = state.party.reduce((sum, p) => sum + getHeldItemCount(p, 'enchant_midas_touch'), 0);
       const enemyForm = getCustomForm(enemy.customFormId);
       const formGoldMult = enemyForm?.goldMultiplier ?? 1;
+      const synergy = getTeamSynergySummary(state);
       const goldEarned = Math.floor(
-        (baseGold + state.wave * 24) * (1 + greedStacks * 0.4 + midasStacks * 0.35) * formGoldMult
+        (baseGold + state.wave * 24) *
+          (1 + greedStacks * 0.4 + midasStacks * 0.35) *
+          formGoldMult *
+          synergy.goldMultiplier
       );
       state.gold += goldEarned;
+      applyPostBattleRelics(state);
       events.push({ type: 'VICTORY', goldEarned });
       state.rngState = rng.state;
       return { events, battleEnded: 'victory', requiresForcedSwitch: false, goldEarned };

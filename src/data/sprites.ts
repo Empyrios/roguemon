@@ -172,7 +172,8 @@ export function getBattleSpriteChain(
     };
   }
 
-  // Gen 6-9 (650..1025): Prioritize animated Showdown GIFs (front/back/shiny) so later gens are animated & properly sized!
+  // Gen 6-9 (650..1025): Prioritize cohesive 2D Gen 5 pixel-art sprites FIRST (HYP-159),
+  // rendered with subtle pixel-art idle animation in SpriteImage, with Showdown ani GIFs as fallbacks.
   const sdAniUrl = `https://play.pokemonshowdown.com/sprites/${sdAniFolder}/${cleanSlug}.gif`;
   const sdAniFrontFallback = `https://play.pokemonshowdown.com/sprites/${shiny ? 'ani-shiny' : 'ani'}/${cleanSlug}.gif`;
   const pokeApiShowdownAni =
@@ -185,16 +186,31 @@ export function getBattleSpriteChain(
         : `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/showdown/back/${speciesId}.gif`;
 
   return {
-    primary: sdAniUrl,
+    primary: sdGen5Url,
     fallbacks: [
+      sdGen5FrontFallback,
+      sdAniUrl,
       pokeApiShowdownAni,
       sdAniFrontFallback,
-      sdGen5Url,
-      sdGen5FrontFallback,
       pokeApiBase,
       `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${shiny ? 'shiny/' : ''}${speciesId}.png`,
     ],
   };
+}
+
+/**
+ * Compute a normalized visual scale factor for battle sprites (HYP-159) so tiny sprites
+ * aren't microscopic and oversized canvases don't overflow, while preserving species-size hierarchy.
+ */
+export function getSpeciesVisualScale(
+  bst: number,
+  isStarterEligible?: boolean,
+  hasEvolution?: boolean
+): number {
+  if (bst >= 600) return 1.12;
+  if (bst >= 500 || !hasEvolution) return 1.04;
+  if (isStarterEligible && hasEvolution && bst <= 340) return 0.88;
+  return 0.96;
 }
 
 export function getPartyIconChain(

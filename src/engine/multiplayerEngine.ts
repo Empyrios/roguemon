@@ -5,7 +5,7 @@ import { getMove } from '../data/moves';
 import { getItem } from '../data/items';
 import { getSpecies } from '../data/species';
 import { getDisplayName, recalculatePokemonStats } from './pokemonFactory';
-import { expForLevel, getEffectiveSpeed, getLevelCapForWave } from './stats';
+import { expForLevel, getEffectiveSpeed, getHeldItemCount, getLevelCapForWave, removeHeldItem } from './stats';
 import { generateEncounter } from './runEngine';
 
 export type MultiplayerMode = 'coop' | 'versus';
@@ -469,34 +469,84 @@ export function resolveCoopBattleTurn(
       continue;
     }
 
-    const res = calculateDamage(act.mon, target, moveDef, rng);
-    if (res.effectiveness === 0) {
-      log.push(`${act.ownerLabel}'s ${getDisplayName(act.mon)} used ${moveDef.name} — no effect on ${getDisplayName(target)}!`);
-      continue;
+    const multiLensStacks = getHeldItemCount(act.mon, 'multi_lens');
+    const echoStacks = getHeldItemCount(act.mon, 'enchant_arcane_echo');
+    const triggeredEcho = echoStacks > 0 && rng.chance(Math.min(0.75, echoStacks * 0.18));
+    const baseHits = moveDef.multiHit ? rng.int(moveDef.multiHit[0], moveDef.multiHit[1]) : 1;
+    const totalHits = baseHits + multiLensStacks + (triggeredEcho ? 1 : 0);
+
+    if (multiLensStacks > 0) {
+      log.push(`${act.ownerLabel}'s ${getDisplayName(act.mon)}'s Multi-Hit Lens added +${multiLensStacks} hit(s)!`);
+    }
+    if (triggeredEcho) {
+      log.push(`${act.ownerLabel}'s ${getDisplayName(act.mon)}'s Arcane Echo resonated for a bonus strike!`);
     }
 
-    let dmg = res.damage;
-    let shieldBroken = false;
-    if (target.isBoss && target.bossShields && target.bossShields > 0 && target.bossMaxShields) {
-      const segSize = Math.max(1, Math.floor(target.maxHp / (target.bossMaxShields + 1)));
-      const nextGateHp = segSize * target.bossShields;
-      if (target.hp - dmg <= nextGateHp) {
-        dmg = Math.max(1, target.hp - nextGateHp);
-        target.bossShields -= 1;
-        shieldBroken = true;
+    let totalDmg = 0;
+    let hitsLanded = 0;
+    let lastEff = 1;
+    let anyShieldBroken = false;
+
+    for (let hit = 0; hit < totalHits; hit++) {
+      if (target.hp <= 0) break;
+      const powerScale = hit >= baseHits ? 0.45 : 1.0;
+      const res = calculateDamage(act.mon, target, moveDef, rng, powerScale);
+      lastEff = res.effectiveness;
+      if (res.effectiveness === 0) {
+        log.push(`${act.ownerLabel}'s ${getDisplayName(act.mon)} used ${moveDef.name} — no effect on ${getDisplayName(target)}!`);
+        hitsLanded = -1;
+        break;
+      }
+
+      let dmg = res.damage;
+      if (target.isBoss && target.bossShields && target.bossShields > 0 && target.bossMaxShields) {
+        const segSize = Math.max(1, Math.floor(target.maxHp / (target.bossMaxShields + 1)));
+        const nextGateHp = segSize * target.bossShields;
+        if (target.hp - dmg <= nextGateHp) {
+          dmg = Math.max(1, target.hp - nextGateHp);
+          target.bossShields -= 1;
+          anyShieldBroken = true;
+        }
+      }
+
+      // Focus Band endurance check (works for both allies and item-holding enemies!)
+      if (target.hp - dmg <= 0) {
+        const focusStacks = getHeldItemCount(target, 'focus_band');
+        if (focusStacks > 0 && rng.chance(Math.min(0.6, focusStacks * 0.15))) {
+          dmg = target.hp - 1;
+          log.push(`${getDisplayName(target)} hung on with its Focus Band!`);
+        }
+      }
+
+      target.hp = Math.max(0, target.hp - dmg);
+      totalDmg += dmg;
+      hitsLanded += 1;
+
+      // Held healing berries (Sitrus / Oran) trigger at <= 50% HP for both allies and enemies
+      if (target.hp > 0 && target.hp <= Math.floor(target.maxHp * 0.5)) {
+        if (removeHeldItem(target, 'sitrus_berry', 1)) {
+          const heal = Math.max(1, Math.floor(target.maxHp * 0.25));
+          target.hp = Math.min(target.maxHp, target.hp + heal);
+          log.push(`${getDisplayName(target)} ate its Sitrus Berry (+${heal} HP)!`);
+        } else if (removeHeldItem(target, 'oran_berry', 1)) {
+          const heal = Math.min(20, target.maxHp - target.hp);
+          target.hp += heal;
+          log.push(`${getDisplayName(target)} ate its Oran Berry (+${heal} HP)!`);
+        }
       }
     }
 
-    target.hp = Math.max(0, target.hp - dmg);
-    const effTag =
-      res.effectiveness >= 2 ? ' (Super effective!)' : res.effectiveness < 1 ? ' (Not very effective)' : '';
-    const shieldTag = shieldBroken ? ' [SHIELD BROKEN!]' : '';
-    log.push(
-      `${act.ownerLabel}'s ${getDisplayName(act.mon)} used ${moveDef.name} on ${getDisplayName(target)} for ${dmg} dmg!${effTag}${shieldTag}`
-    );
-
-    if (target.hp <= 0) {
-      log.push(`${getDisplayName(target)} fainted!`);
+    if (hitsLanded > 0) {
+      const effTag =
+        lastEff >= 2 ? ' (Super effective!)' : lastEff < 1 ? ' (Not very effective)' : '';
+      const hitTag = hitsLanded > 1 ? ` [${hitsLanded} hits]` : '';
+      const shieldTag = anyShieldBroken ? ' [SHIELD BROKEN!]' : '';
+      log.push(
+        `${act.ownerLabel}'s ${getDisplayName(act.mon)} used ${moveDef.name} on ${getDisplayName(target)} for ${totalDmg} dmg!${hitTag}${effTag}${shieldTag}`
+      );
+      if (target.hp <= 0) {
+        log.push(`${getDisplayName(target)} fainted!`);
+      }
     }
   }
 

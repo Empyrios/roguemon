@@ -120,8 +120,12 @@ export const CoopBattleScreen: React.FC<CoopBattleScreenProps> = ({
         <div className="relative flex-1 min-h-[48%] lg:min-h-0 overflow-hidden flex flex-col justify-between p-2.5 sm:p-4">
           <BattleBackdrop biomeId={battle.biomeId} />
 
-          {/* ENEMY HUD PLATES (Top-Left, 1 for 2v1 Raid Boss or 2 for 2v2!) */}
-          <div className="z-10 flex flex-wrap gap-2 max-w-[96%]">
+          {/* ENEMY HUD PLATES (Top-Left, z-20 responsive grid so HP is never clipped on mobile — HYP-143) */}
+          <div
+            className={`relative z-20 shrink-0 grid gap-1.5 w-full ${
+              battle.activeEnemyIndices.length > 1 ? 'grid-cols-2 max-w-[500px]' : 'grid-cols-1 max-w-[270px]'
+            }`}
+          >
             {battle.activeEnemyIndices.map((eIdx) => {
               const foe = battle.enemies[eIdx];
               if (!foe) return null;
@@ -139,7 +143,7 @@ export const CoopBattleScreen: React.FC<CoopBattleScreenProps> = ({
                     audio.playBlip();
                     setTargetEnemyIdx(eIdx);
                   }}
-                  className={`text-left w-[210px] sm:w-[245px] bg-slate-950/90 border-2 rounded-lg p-2 shadow-lg transition ${
+                  className={`text-left w-full min-w-0 bg-slate-950/94 border-2 rounded-lg p-1.5 sm:p-2 shadow-lg transition ${
                     foe.hp <= 0
                       ? 'opacity-40 border-slate-700'
                       : isTargeted
@@ -180,19 +184,24 @@ export const CoopBattleScreen: React.FC<CoopBattleScreenProps> = ({
                         />
                       ))}
                   </div>
-                  <div className="flex items-center justify-between text-[9px] font-pixel text-slate-300 mt-0.5">
-                    <span>
+                  <div className="flex items-center justify-between gap-1 text-[9px] font-pixel text-slate-200 mt-0.5">
+                    <span className="truncate">
                       {foe.isBoss && (foe.bossShields ?? 0) > 0 ? (
                         <span className="text-rose-300 inline-flex items-center gap-0.5">
-                          <Shield className="w-2.5 h-2.5" /> {foe.bossShields} Shields
+                          <Shield className="w-2.5 h-2.5" /> {foe.bossShields}
                         </span>
                       ) : isTargeted ? (
                         <span className="text-amber-300">TARGET</span>
                       ) : (
                         'HP'
                       )}
+                      {foe.heldItems.length > 0 && (
+                        <span className="ml-1">
+                          {foe.heldItems.slice(0, 2).map((h) => getItem(h.itemId).icon).join('')}
+                        </span>
+                      )}
                     </span>
-                    <span>
+                    <span className="shrink-0 tabular-nums">
                       {foe.hp}/{foe.maxHp}
                     </span>
                   </div>
@@ -202,7 +211,7 @@ export const CoopBattleScreen: React.FC<CoopBattleScreenProps> = ({
           </div>
 
           {/* 2v2 / 2v1 SPRITE ARENA WITH VISIBLE BATTLE PLATFORMS */}
-          <div className="relative flex-1 flex items-center justify-between px-2 sm:px-8 gap-2">
+          <div className="relative flex-1 min-h-0 flex items-center justify-between px-2 sm:px-8 gap-2">
             {/* Allied Duo Platforms (Bottom-Left: My Mon + Partner Mon) */}
             <div className="self-end flex items-end gap-3 sm:gap-7 pb-2 sm:pb-4">
               {[
@@ -285,8 +294,8 @@ export const CoopBattleScreen: React.FC<CoopBattleScreenProps> = ({
             </div>
           </div>
 
-          {/* ALLIED HUD PLATES (Bottom-Right: You + Partner) */}
-          <div className="z-10 self-end flex flex-wrap justify-end gap-2 max-w-[96%]">
+          {/* ALLIED HUD PLATES (Bottom-Right, z-20 responsive 2-col grid so both players' HP stay readable — HYP-143) */}
+          <div className="relative z-20 shrink-0 self-end grid grid-cols-2 gap-1.5 w-full max-w-[490px]">
             {[
               { mon: myMon, owner: `${myName} (YOU)`, border: 'border-emerald-400/85' },
               { mon: partnerMon, owner: partnerName, border: 'border-sky-400/80' },
@@ -297,7 +306,7 @@ export const CoopBattleScreen: React.FC<CoopBattleScreenProps> = ({
               return (
                 <div
                   key={`${mon.uid}_hud_${idx}`}
-                  className={`w-[205px] sm:w-[235px] bg-slate-950/90 border-2 ${border} rounded-lg p-2 shadow-lg`}
+                  className={`w-full min-w-0 bg-slate-950/94 border-2 ${border} rounded-lg p-1.5 sm:p-2 shadow-lg`}
                 >
                   <div className="flex items-center justify-between gap-1">
                     <span className="font-pixel text-[10px] text-white truncate">{sp.name}</span>

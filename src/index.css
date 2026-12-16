@@ -70,6 +70,36 @@
   transform: translateY(2px);
 }
 
+/* Atlas Focus-Visible & Accessible Keyboard Ring (HYP-236) */
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid #fbbf24;
+  outline-offset: 2px;
+}
+
+/* Cohesive 2D Gen 5 pixel-art idle breathing/bobbing for static 2D sprites (HYP-159) */
+@keyframes sprite-idle-bob {
+  0%, 100% {
+    transform: translateY(0px) scaleY(1);
+  }
+  50% {
+    transform: translateY(-2.5px) scaleY(1.025);
+  }
+}
+
+.sprite-idle-bob {
+  animation: sprite-idle-bob 1.45s steps(4, end) infinite;
+  transform-origin: bottom center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sprite-idle-bob {
+    animation: none !important;
+  }
+}
+
 /* Subtle CRT / GBA scanlines for battle stage */
 .battle-scanlines {
   background-image: repeating-linear-gradient(

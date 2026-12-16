@@ -2,16 +2,20 @@ import {
   ActiveEncounter,
   BattleStatKey,
   BiomeDef,
+  ChampionPokemonSnapshot,
   Gender,
   LootOption,
   LootRarity,
+  PlayerMode,
   PokemonInstance,
+  ProgressionMode,
   RunMode,
   RunState,
   ShinyTier,
 } from '../types/pokemon';
 import { getBiomeForWave, BIOMES } from '../data/biomes';
 import { getItem, ITEM_LIST, RARITY_META } from '../data/items';
+import { addRunRelic, getRelicCount, MAX_RELIC_SLOTS, RELIC_LIST, RELICS } from '../data/relics';
 import { getSpecies } from '../data/species';
 import { getMove } from '../data/moves';
 import { getAbility } from '../data/abilities';
@@ -21,6 +25,7 @@ import { SeededRng } from './prng';
 import { generateAdventureMap } from './mapGenerator';
 import { createInitialRival } from './rivalEngine';
 import { clearBattleTransformations } from './transformationEngine';
+import { equipEnemyHeldItems } from './enemyItems';
 import {
   addHeldItem,
   applyStatStageDelta,
@@ -98,14 +103,117 @@ function filterPoolByWaveBalance(pool: number[], wave: number, isBoss: boolean):
   return relaxed.length > 0 ? relaxed : pool;
 }
 
+/**
+ * Determine whether a run uses Classic 200-stage finite progression (HYP-161 & HYP-204).
+ */
+export function isClassicProgression(state: Pick<RunState, 'mode' | 'progressionMode'>): boolean {
+  if (state.progressionMode) return state.progressionMode === 'classic';
+  return state.mode !== 'endless';
+}
+
+/**
+ * Apply progressive late-game threat scaling (Wave 60+ Classic and Wave 201+ Endless — HYP-162).
+ * Early game (Waves 1-59) is untouched so early progression remains fair.
+ */
+function applyLateGameThreatScaling(mon: PokemonInstance, wave: number, isBossOrAce: boolean): void {
+  if (wave < 60) return;
+  const ivFloor = Math.min(31, 16 + Math.floor((wave - 60) / 8));
+  mon.ivs = {
+    hp: Math.max(mon.ivs.hp, ivFloor),
+    atk: Math.max(mon.ivs.atk, ivFloor),
+    def: Math.max(mon.ivs.def, ivFloor),
+    spa: Math.max(mon.ivs.spa, ivFloor),
+    spd: Math.max(mon.ivs.spd, ivFloor),
+    spe: Math.max(mon.ivs.spe, ivFloor),
+  };
+
+  if (wave >= 100) {
+    // Gentle Classic late-game scaling (1.0..1.16) and steeper Endless scaling beyond Wave 200
+    const classicBoost = Math.min(0.16, ((wave - 100) / 100) * 0.16);
+    const endlessBoost = wave > 200 ? Math.min(0.65, ((wave - 200) / 150) * 0.35) : 0;
+    const totalMult = 1 + classicBoost + endlessBoost + (isBossOrAce ? 0.05 : 0);
+    mon.statMultipliers = {
+      ...(mon.statMultipliers ?? {}),
+      atk: (mon.statMultipliers?.atk ?? 1) * totalMult,
+      def: (mon.statMultipliers?.def ?? 1) * totalMult,
+      spa: (mon.statMultipliers?.spa ?? 1) * totalMult,
+      spd: (mon.statMultipliers?.spd ?? 1) * totalMult,
+      spe: (mon.statMultipliers?.spe ?? 1) * (1 + (totalMult - 1) * 0.6),
+    };
+  }
+  recalculatePokemonStats(mon);
+  mon.hp = mon.maxHp;
+}
+
+/**
+ * Construct the Wave 200 Echo Champion Final Boss encounter from an immutable Hall of Fame snapshot (HYP-168).
+ */
+export function createEchoFinaleEncounter(
+  snapshot: ChampionPokemonSnapshot[],
+  wave: number,
+  rng: SeededRng,
+  sourceLabel?: string
+): ActiveEncounter {
+  const bossLevel = getEnemyLevelForWave(wave, true);
+  const enemies: PokemonInstance[] = snapshot.slice(0, 6).map((snap, idx) => {
+    const isAce = idx === snapshot.length - 1;
+    const mon = createPokemonInstance({
+      speciesId: snap.speciesId,
+      level: isAce ? bossLevel : Math.max(5, bossLevel - 2),
+      rng,
+      shiny: snap.shiny,
+      shinyTier: snap.shinyTier ?? (snap.shiny ? 1 : 0),
+      natureId: snap.natureId,
+      abilityId: snap.abilityId,
+      gender: snap.gender,
+      passiveUnlocked: snap.passiveUnlocked,
+      ivs: { ...snap.ivs },
+      customFormId: snap.customFormId,
+      isBoss: isAce,
+      bossShields: isAce ? 4 : undefined,
+    });
+    if (snap.nickname) mon.nickname = snap.nickname;
+    if (snap.typeOverrides) mon.typeOverrides = [...snap.typeOverrides];
+    if (snap.statMultipliers) mon.statMultipliers = { ...snap.statMultipliers };
+    if (snap.fusion) mon.fusion = structuredClone(snap.fusion);
+    if (snap.teraType) mon.teraType = snap.teraType;
+    if (snap.moves.length > 0) {
+      mon.moves = snap.moves.slice(0, 4).map((mId) => {
+        const def = getMove(mId);
+        return { moveId: def.id, pp: def.pp, maxPp: def.pp };
+      });
+    }
+    mon.heldItems = snap.heldItems.map((h) => ({ ...h }));
+    applyLateGameThreatScaling(mon, wave, isAce);
+    return mon;
+  });
+
+  return {
+    type: 'trainer',
+    trainerTitle: 'ECHO CHAMPION',
+    trainerName: sourceLabel ?? 'Past Champion',
+    enemies,
+    activeEnemyIndex: 0,
+    canCatch: false,
+    turnCount: 0,
+  };
+}
+
 export function generateEncounter(
   wave: number,
   biome: BiomeDef,
   rng: SeededRng,
   lureActive: boolean,
   shinyCharmStacks = 0,
-  forceEncounterType?: 'boss' | 'trainer'
+  forceEncounterType?: 'boss' | 'trainer',
+  echoTeamSnapshot?: ChampionPokemonSnapshot[],
+  echoSourceLabel?: string
 ): ActiveEncounter {
+  // Wave 200 Echo Champion Finale (HYP-168) when a prior completed champion snapshot is pinned
+  if (wave === 200 && echoTeamSnapshot && echoTeamSnapshot.length > 0) {
+    return createEchoFinaleEncounter(echoTeamSnapshot, wave, rng, echoSourceLabel);
+  }
+
   const biomeWave = ((wave - 1) % 10) + 1;
   const charmMult = 1 + shinyCharmStacks * 0.85;
   const shinyChance = Math.min(0.28, (lureActive ? 1 / 42 : 1 / 96) * charmMult);
@@ -129,19 +237,21 @@ export function generateEncounter(
       const enemies: PokemonInstance[] = [];
       for (let i = 0; i < count; i++) {
         const spId = teamIds[i % teamIds.length];
-        const monLevel = i === count - 1 ? level + 1 : Math.max(4, level - 1);
-        const aceForm = i === count - 1 && rng.chance(0.18) ? rollRandomCustomForm(rng).id : undefined;
+        const isAce = i === count - 1;
+        const monLevel = isAce ? level + 1 : Math.max(4, level - 1);
+        const aceForm = isAce && rng.chance(0.18) ? rollRandomCustomForm(rng).id : undefined;
         const sTier = rollShinyTier(rng, 1 / 256);
-        enemies.push(
-          createPokemonInstance({
-            speciesId: spId,
-            level: monLevel,
-            rng,
-            shiny: sTier > 0,
-            shinyTier: sTier,
-            customFormId: aceForm,
-          })
-        );
+        const mon = createPokemonInstance({
+          speciesId: spId,
+          level: monLevel,
+          rng,
+          shiny: sTier > 0,
+          shinyTier: sTier,
+          customFormId: aceForm,
+        });
+        applyLateGameThreatScaling(mon, wave, isAce);
+        equipEnemyHeldItems(mon, wave, isAce ? 'elite' : 'trainer', rng);
+        enemies.push(mon);
       }
       return {
         type: 'trainer',
@@ -170,6 +280,8 @@ export function generateEncounter(
         isBoss: true,
         bossShields: shields,
       });
+      applyLateGameThreatScaling(boss, wave, true);
+      equipEnemyHeldItems(boss, wave, 'boss', rng);
       return {
         type: 'boss',
         enemies: [boss],
@@ -195,6 +307,8 @@ export function generateEncounter(
     shinyTier: sTier,
     customFormId: wildFormId,
   });
+  applyLateGameThreatScaling(wild, wave, false);
+  equipEnemyHeldItems(wild, wave, 'wild', rng);
 
   return {
     type: 'wild',
@@ -209,7 +323,14 @@ export function generateEncounter(
 export function createNewRun(
   starters: StarterDraftSelection[],
   mode: RunMode,
-  seed = Math.floor(Math.random() * 0xffffffff)
+  seed = Math.floor(Math.random() * 0xffffffff),
+  options?: {
+    progressionMode?: ProgressionMode;
+    playerMode?: PlayerMode;
+    echoTeamSnapshot?: ChampionPokemonSnapshot[];
+    echoSourceHallId?: string;
+    echoSourceLabel?: string;
+  }
 ): RunState {
   const rng = new SeededRng(seed);
   const party: PokemonInstance[] = starters.map((s) =>
@@ -227,13 +348,21 @@ export function createNewRun(
     })
   );
 
+  const progressionMode: ProgressionMode =
+    options?.progressionMode ?? (mode === 'endless' ? 'endless' : 'classic');
+  const playerMode: PlayerMode =
+    options?.playerMode ??
+    (mode === 'coop' ? 'coop' : mode === 'versus' ? 'versus' : 'solo');
+
   const { biome, biomeWave } = getBiomeForWave(1);
   const encounter = generateEncounter(1, biome, rng, false);
-  const isAdventure = mode === 'adventure' || mode === 'coop';
 
+  // HYP-204: ALL run modes (Classic, Endless, Solo, Co-op, Versus) unify around the Adventure Map!
   return {
     runId: `run_${Date.now().toString(36)}`,
     mode,
+    progressionMode,
+    playerMode,
     seed,
     rngState: rng.state,
     wave: 1,
@@ -251,7 +380,7 @@ export function createNewRun(
     },
     xItemStages: {},
     encounter,
-    phase: isAdventure ? 'map' : 'battle',
+    phase: 'map',
     lootOptions: [],
     pendingMoveLearns: [],
     pendingEvolutions: [],
@@ -260,13 +389,22 @@ export function createNewRun(
     pokemonCaught: 0,
     startedAt: Date.now(),
     updatedAt: Date.now(),
-    adventureMap: isAdventure ? generateAdventureMap(1, biome.id, seed) : undefined,
+    adventureMap: generateAdventureMap(1, biome.id, seed),
     activeEvent: null,
     seenEventIds: [],
     rival: createInitialRival(seed),
     unlockedTransforms: [],
     transformUsedThisBattle: false,
-    dnaSplicers: isAdventure ? 1 : 0,
+    dnaSplicers: 1,
+    relics: [],
+    pendingCatch: null,
+    echoTeamSnapshot: options?.echoTeamSnapshot ? structuredClone(options.echoTeamSnapshot) : undefined,
+    echoSourceHallId: options?.echoSourceHallId,
+    echoSourceLabel: options?.echoSourceLabel,
+    completedRewardWaves: [],
+    hallOfFameRecorded: false,
+    switchCountThisBattle: 0,
+    participantsThisBattle: [],
   };
 }
 
@@ -292,7 +430,8 @@ export function rollPostWaveLoot(state: RunState): LootOption[] {
   const shinyLuck = state.party.filter((p) => p.shiny).length;
   const lureLuck = state.lureWavesRemaining > 0 ? 1 : 0;
   const bossBonus = state.biomeWave === 10 ? 2 : 0;
-  const luckBoost = Math.min(4, shinyLuck + lureLuck + bossBonus);
+  const relicLuck = getRelicCount(state, 'lucky_clover');
+  const luckBoost = Math.min(5, shinyLuck + lureLuck + bossBonus + relicLuck);
 
   const lootPool = ITEM_LIST.filter(
     (item) =>
@@ -310,7 +449,28 @@ export function rollPostWaveLoot(state: RunState): LootOption[] {
   const chosenIds = new Set<string>();
   const options: LootOption[] = [];
 
+  // Offer a dedicated Team Relic (HYP-202) on Boss/Milestone waves or 28% of standard waves when eligible
+  const eligibleRelics = RELIC_LIST.filter((r) => {
+    const cur = getRelicCount(state, r.id);
+    if (cur >= r.maxStack) return false;
+    if (cur === 0 && (state.relics?.length ?? 0) >= MAX_RELIC_SLOTS) return false;
+    return true;
+  });
+  const offerRelicSlot =
+    eligibleRelics.length > 0 && (state.biomeWave === 10 || state.wave % 5 === 0 || rng.chance(0.28));
+
   for (let i = 0; i < 3; i++) {
+    if (i === 2 && offerRelicSlot) {
+      const pickedRelic = rng.pick(eligibleRelics);
+      options.push({
+        id: `loot_${state.wave}_${state.rerollCount}_${i}`,
+        itemId: `relic:${pickedRelic.id}`,
+        rarity: pickedRelic.rarity,
+        quantity: 1,
+      });
+      continue;
+    }
+
     const rarity = rollRarity(rng, luckBoost);
     let candidates = lootPool.filter((it) => it.rarity === rarity && !chosenIds.has(it.id));
     if (candidates.length === 0) {
@@ -535,6 +695,14 @@ export function claimLootReward(
 ): { ok: boolean; message: string; vouchersEarned?: number } {
   const opt = state.lootOptions.find((o) => o.id === optionId);
   if (!opt) return { ok: false, message: 'Reward not found.' };
+
+  // Dedicated Team Relic reward (HYP-202)
+  if (opt.itemId.startsWith('relic:')) {
+    const relicId = opt.itemId.slice('relic:'.length);
+    if (!RELICS[relicId]) return { ok: false, message: 'Relic not found.' };
+    return addRunRelic(state, relicId, opt.quantity);
+  }
+
   const item = getItem(opt.itemId);
 
   if (item.category === 'ball') {
@@ -658,6 +826,50 @@ export function ensureValidActivePartyIndex(state: RunState): number {
   return state.activePartyIndex;
 }
 
+/**
+ * Resolve a queued full-party catch (HYP-148):
+ * - If replaceIndex is a valid party index (0..5), replaces that member while preserving its held items on the newcomer.
+ * - If replaceIndex is null, releases/declines the caught Pokémon.
+ * Always keeps activePartyIndex pointing to a living party member.
+ */
+export function resolvePendingCatch(
+  state: RunState,
+  replaceIndex: number | null
+): { ok: boolean; message: string } {
+  const caught = state.pendingCatch;
+  if (!caught) return { ok: false, message: 'No pending catch to resolve.' };
+
+  if (replaceIndex === null) {
+    state.pendingCatch = null;
+    state.updatedAt = Date.now();
+    return { ok: true, message: `Released ${getSpecies(caught.speciesId).name}.` };
+  }
+
+  if (!Number.isInteger(replaceIndex) || replaceIndex < 0 || replaceIndex >= state.party.length) {
+    return { ok: false, message: 'Invalid party slot.' };
+  }
+
+  const outgoing = state.party[replaceIndex];
+  const incoming = structuredClone(caught);
+  // Preserve outgoing member's held items on the newcomer so investment isn't lost!
+  for (const h of outgoing.heldItems) {
+    const def = getItem(h.itemId);
+    addHeldItem(incoming, h.itemId, h.count, def.maxStack ?? 5);
+  }
+  if (incoming.hp <= 0) {
+    incoming.hp = Math.max(1, Math.floor(incoming.maxHp * 0.5));
+  }
+
+  state.party[replaceIndex] = incoming;
+  state.pendingCatch = null;
+  ensureValidActivePartyIndex(state);
+  state.updatedAt = Date.now();
+  return {
+    ok: true,
+    message: `${getSpecies(incoming.speciesId).name} replaced ${getSpecies(outgoing.speciesId).name}!`,
+  };
+}
+
 export function advanceToNextWave(state: RunState): {
   biomeChanged: boolean;
   newBiomeName?: string;
@@ -665,8 +877,8 @@ export function advanceToNextWave(state: RunState): {
 } {
   state.wavesCleared += 1;
 
-  // Classic Mode ends in Victory after Wave 200!
-  if (state.mode === 'classic' && state.wave >= 200) {
+  // Classic progression (Solo OR 2P Co-op OR Versus) ends in Victory after Wave 200! (HYP-161 & HYP-204)
+  if (isClassicProgression(state) && state.wave >= 200) {
     state.phase = 'victory';
     state.updatedAt = Date.now();
     return { biomeChanged: false, classicVictory: true };
@@ -679,6 +891,8 @@ export function advanceToNextWave(state: RunState): {
   state.biomeWave = biomeWave;
   state.levelCap = getLevelCapForWave(state.wave);
   state.rerollCount = 0;
+  state.switchCountThisBattle = 0;
+  state.participantsThisBattle = [];
 
   if (state.lureWavesRemaining > 0) {
     state.lureWavesRemaining -= 1;
@@ -700,9 +914,23 @@ export function advanceToNextWave(state: RunState): {
   clearBattleTransformations(state);
   const rng = new SeededRng(state.rngState);
   const shinyCharmStacks = state.party.reduce((sum, p) => sum + getHeldItemCount(p, 'shiny_charm'), 0);
-  state.encounter = generateEncounter(state.wave, biome, rng, state.lureWavesRemaining > 0, shinyCharmStacks);
+  state.encounter = generateEncounter(
+    state.wave,
+    biome,
+    rng,
+    state.lureWavesRemaining > 0,
+    shinyCharmStacks,
+    undefined,
+    state.echoTeamSnapshot,
+    state.echoSourceLabel
+  );
   state.rngState = rng.state;
-  state.phase = state.adventureMap ? 'map' : 'battle';
+  // Ensure every run has an Adventure Map (migrates legacy non-map saves seamlessly — HYP-204)
+  if (!state.adventureMap) {
+    const act = Math.max(1, Math.floor((state.wave - 1) / 10) + 1);
+    state.adventureMap = generateAdventureMap(act, biome.id, state.seed);
+  }
+  state.phase = 'map';
   state.lootOptions = [];
   state.updatedAt = Date.now();
 

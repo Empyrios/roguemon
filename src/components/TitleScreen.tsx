@@ -32,6 +32,7 @@ interface TitleScreenProps {
   onOpenGuide: () => void;
   onOpenMultiplayer: () => void;
   onOpenAnimations: () => void;
+  onOpenHallOfFame: () => void;
   onToggleMute: () => void;
   onToggleHaptics: () => void;
   onToggleLowHpBeep: () => void;
@@ -48,6 +49,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onOpenGuide,
   onOpenMultiplayer,
   onOpenAnimations,
+  onOpenHallOfFame,
   onToggleMute,
   onToggleHaptics,
   onToggleLowHpBeep,
@@ -189,9 +191,17 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 <Play className="w-5 h-5 text-emerald-400 fill-emerald-400" />
                 <span className="font-pixel text-sm text-emerald-300">CONTINUE RUN</span>
               </div>
-              <span className="font-pixel text-[11px] bg-slate-800 border border-slate-600 px-2 py-0.5 rounded text-amber-300">
-                {activeRun.mode.toUpperCase()} · WAVE {activeRun.wave}
-              </span>
+              <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                {(activeRun.playerMode === 'coop' || activeRun.playerMode === 'versus' || activeRun.multiplayerRoomId) && (
+                  <span className="font-pixel text-[10px] bg-sky-600/80 border border-sky-300 px-1.5 py-0.5 rounded text-white">
+                    2P {(activeRun.playerMode ?? activeRun.mode).toUpperCase()}
+                    {activeRun.multiplayerRoomId ? ` · ${activeRun.multiplayerRoomId}` : ''}
+                  </span>
+                )}
+                <span className="font-pixel text-[11px] bg-slate-800 border border-slate-600 px-2 py-0.5 rounded text-amber-300">
+                  {(activeRun.progressionMode ?? (activeRun.mode === 'endless' ? 'endless' : 'classic')).toUpperCase()} · WAVE {activeRun.wave}
+                </span>
+              </div>
             </div>
             <div className="text-xs text-slate-300 mt-1 flex items-center justify-between">
               <span>{activeBiome.name} (Stage {activeRun.biomeWave}/10)</span>
@@ -288,7 +298,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </button>
           </div>
 
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <button
               onClick={() => {
                 audio.unlock();
@@ -304,12 +314,23 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               onClick={() => {
                 audio.unlock();
                 audio.playConfirm();
+                onOpenHallOfFame();
+              }}
+              className="pixel-btn flex items-center justify-center gap-2 bg-slate-900/90 hover:bg-slate-800 border-2 border-amber-400/70 rounded-lg p-2.5 text-amber-200 font-pixel text-[10px]"
+            >
+              <Trophy className="w-4 h-4 text-amber-400" />
+              HALL OF FAME ({(meta.hallOfFame ?? []).length})
+            </button>
+            <button
+              onClick={() => {
+                audio.unlock();
+                audio.playConfirm();
                 onOpenAnimations();
               }}
               className="pixel-btn flex items-center justify-center gap-2 bg-slate-900/90 hover:bg-slate-800 border-2 border-violet-400/70 rounded-lg p-2.5 text-violet-200 font-pixel text-[10px]"
             >
               <Film className="w-4 h-4 text-violet-400" />
-              ANIMATION GALLERY
+              ANIMATIONS
             </button>
           </div>
 
