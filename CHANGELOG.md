@@ -1,5 +1,12 @@
 # Roguemon Changelog
 
+## [1.2.0] — 2026-12-16
+### Security, Privacy & QA Release Hardening (HYP-241..247, HYP-276..279)
+- **Strict Save & Untrusted Input Validation (`HYP-277`)**: Added `src/services/saveValidator.ts` with 2 MB JSON size caps, recursive prototype-pollution stripping (`__proto__`/`constructor`/`prototype`), species/item/stat/currency clamping, and display-text sanitization across `storage.ts` and `multiplayerTransport.ts`.
+- **Web Hosting & Network Hardening (`HYP-279`)**: Added strict Content Security Policy (CSP), `strict-origin-when-cross-origin` referrer policy, and pinch-zoom accessibility in `index.html`, plus 128 KB packet size caps and 30 pkt/sec rate limiting on remote multiplayer packets.
+- **Privacy, Storage Controls & Release Readiness Docs (`HYP-242`, `HYP-243`, `HYP-244`, `HYP-245`, `HYP-246`, `HYP-247`, `HYP-276`, `HYP-278`)**: Added in-game `PrivacyAndTrustModal` with local-storage explanation, noncommercial fan-project notice, JSON export, and confirmed one-click local data erasure, plus `docs/SECURITY_AND_PRIVACY.md`.
+- **Accessibility & Reduced Motion (`HYP-241`)**: Auto-detects `prefers-reduced-motion: reduce` on initial load and exposes a direct **MOTION: LOW/FULL** toggle on the Title Screen.
+
 ## [1.1.0] — 2026-12-16
 ### Added & Fixed (HYP-141..145, HYP-148, HYP-159..163, HYP-168..169, HYP-202, HYP-204, HYP-236, HYP-238)
 - **2P Run Preservation & Reconnect (`HYP-141`)**: Persists `MultiplayerSessionSnapshot` (room code, role, room state, active Co-op battle), auto-reconnects on resume, re-syncs mid-battle/victory states, and shows a recoverable reconnect banner instead of downgrading to solo.

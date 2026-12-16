@@ -57,6 +57,8 @@ import {
 import { SeededRng } from './engine/prng';
 import { getLevelCapForWave } from './engine/stats';
 import {
+  clearAllLocalData,
+  createDefaultMetaSave,
   getLatestEchoHallEntry,
   loadActiveRun,
   loadMetaSave,
@@ -84,6 +86,7 @@ import { MultiplayerHud } from './components/MultiplayerHud';
 import { CoopBattleScreen } from './components/CoopBattleScreen';
 import { EvolutionModal, MoveLearnModal, PartyReplacementModal } from './components/ProgressionModals';
 import { HallOfFameModal } from './components/HallOfFameModal';
+import { PrivacyAndTrustModal } from './components/PrivacyAndTrustModal';
 import { EggGachaModal } from './components/EggGachaModal';
 import { PokedexModal } from './components/PokedexModal';
 import { SaveBackupModal } from './components/SaveBackupModal';
@@ -106,6 +109,7 @@ export const App: React.FC = () => {
   const [showAnimations, setShowAnimations] = useState(false);
   const [showMultiplayer, setShowMultiplayer] = useState(false);
   const [showHallOfFame, setShowHallOfFame] = useState(false);
+  const [showPrivacy, setShowPrivacy] = useState(false);
   const [draftInitialMode, setDraftInitialMode] = useState<RunMode>('classic');
   const [pendingMpSeed, setPendingMpSeed] = useState<{
     seed: number;
@@ -1384,9 +1388,11 @@ export const App: React.FC = () => {
           onOpenMultiplayer={() => setShowMultiplayer(true)}
           onOpenAnimations={() => setShowAnimations(true)}
           onOpenHallOfFame={() => setShowHallOfFame(true)}
+          onOpenPrivacy={() => setShowPrivacy(true)}
           onToggleMute={() => updateSettings({ muted: !meta.settings.muted })}
           onToggleHaptics={() => updateSettings({ haptics: !meta.settings.haptics })}
           onToggleLowHpBeep={() => updateSettings({ lowHpBeep: !meta.settings.lowHpBeep })}
+          onToggleReducedMotion={() => updateSettings({ reducedMotion: !meta.settings.reducedMotion })}
         />
       )}
 
@@ -1616,6 +1622,20 @@ export const App: React.FC = () => {
       {showGuide && <GuideModal onClose={() => setShowGuide(false)} />}
       {showAnimations && <AnimationGalleryModal onClose={() => setShowAnimations(false)} />}
       {showHallOfFame && <HallOfFameModal meta={meta} onClose={() => setShowHallOfFame(false)} />}
+      {showPrivacy && (
+        <PrivacyAndTrustModal
+          meta={meta}
+          activeRun={activeRun}
+          onEraseAllData={() => {
+            handleLeaveMpRoom();
+            clearAllLocalData();
+            setMeta(createDefaultMetaSave());
+            setActiveRun(null);
+            setScreen('title');
+          }}
+          onClose={() => setShowPrivacy(false)}
+        />
+      )}
       {showMultiplayer && (
         <MultiplayerLobbyModal
           room={mpRoom}
