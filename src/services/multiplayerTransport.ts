@@ -6,6 +6,7 @@
 
 import mqtt, { MqttClient } from 'mqtt';
 import { PokemonInstance } from '../types/pokemon';
+import { MAX_PACKET_BYTES, sanitizeDisplayText, stripDangerousKeys } from './saveValidator';
 import {
   CoopBattleState,
   CoopTurnAction,
@@ -92,6 +93,8 @@ export class RoguemonTransport {
   private seenIds: string[] = [];
   private seenSet = new Set<string>();
   private pktSeq = 0;
+  private rxWindowStart = 0;
+  private rxWindowCount = 0;
   private joined = false;
   private closed = false;
   private activeBrokerUrl: string | null = null;
@@ -138,7 +141,16 @@ export class RoguemonTransport {
   }
 
   private handleEnvelope(env: WireEnvelope): void {
-    if (this.closed || !env || env.senderId === this.senderId || !env.pkt) return;
+    if (this.closed || !env || env.senderId === this.senderId || !env.pkt || typeof env.pkt !== 'object') return;
+    // Rate limit incoming remote packets (max 30/sec) to harden public relay boundary (HYP-279)
+    const now = Date.now();
+    if (now - this.rxWindowStart > 1000) {
+      this.rxWindowStart = now;
+      this.rxWindowCount = 0;
+    }
+    this.rxWindowCount += 1;
+    if (this.rxWindowCount > 30) return;
+
     if (env.id) {
       if (this.seenSet.has(env.id)) return;
       this.seenSet.add(env.id);
@@ -148,7 +160,14 @@ export class RoguemonTransport {
         if (oldest) this.seenSet.delete(oldest);
       }
     }
-    this.handleIncoming(env.pkt);
+    const cleanPkt = stripDangerousKeys(env.pkt);
+    if (cleanPkt.kind === 'CHAT_PING') {
+      cleanPkt.fromName = sanitizeDisplayText(cleanPkt.fromName, 20, 'Partner');
+      cleanPkt.text = sanitizeDisplayText(cleanPkt.text, 80, '');
+    } else if (cleanPkt.kind === 'JOIN_REQUEST') {
+      cleanPkt.guestName = sanitizeDisplayText(cleanPkt.guestName, 20, 'Player 2');
+    }
+    this.handleIncoming(cleanPkt);
   }
 
   private handleIncoming(pkt: TransportPacket): void {
@@ -260,6 +279,7 @@ export class RoguemonTransport {
 
     client.on('message', (_topic, payload) => {
       try {
+        if (!payload || payload.length > MAX_PACKET_BYTES) return;
         const env = JSON.parse(payload.toString()) as WireEnvelope;
         this.handleEnvelope(env);
       } catch {

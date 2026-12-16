@@ -15,6 +15,7 @@ import {
 import type { CoopBattleState, MultiplayerRoomState } from '../engine/multiplayerEngine';
 import { getBaseStarterId, getSpecies, INITIAL_UNLOCKED_STARTERS, STARTER_SPECIES } from '../data/species';
 import { NATURE_LIST } from '../data/natures';
+import { safeParseJson, sanitizeRunState, stripDangerousKeys } from './saveValidator';
 
 const META_KEY = 'roguemon_meta_v1';
 const RUN_KEY = 'roguemon_active_run_v1';
@@ -82,7 +83,22 @@ export function normalizeRunModes(run: RunState): RunState {
   };
 }
 
+export function clearAllLocalData(): void {
+  try {
+    localStorage.removeItem(META_KEY);
+    localStorage.removeItem(RUN_KEY);
+    localStorage.removeItem(MP_SESSION_KEY);
+    localStorage.removeItem('roguemon_multiplayer_room_v1');
+  } catch {
+    // Ignore storage errors gracefully
+  }
+}
+
 export function createDefaultMetaSave(): MetaSave {
+  const prefersReducedMotion =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const starters: Record<number, StarterUnlock> = {};
   for (const sp of STARTER_SPECIES) {
     const unlocked = INITIAL_UNLOCKED_STARTERS.includes(sp.id);
@@ -118,6 +134,7 @@ export function createDefaultMetaSave(): MetaSave {
       lowHpBeep: false,
       haptics: true,
       battleSpeed: 1,
+      reducedMotion: prefersReducedMotion,
     },
   };
 }
@@ -168,9 +185,10 @@ export function loadActiveRun(): RunState | null {
   try {
     const raw = localStorage.getItem(RUN_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as RunState;
-    if (!parsed || !Array.isArray(parsed.party) || parsed.party.length === 0) return null;
-    return normalizeRunModes(parsed);
+    const parsed = safeParseJson(raw);
+    if (!parsed.ok) return null;
+    const sanitized = sanitizeRunState(parsed.data);
+    return sanitized ? normalizeRunModes(sanitized) : null;
   } catch {
     return null;
   }
@@ -388,8 +406,10 @@ export function exportSaveJson(meta: MetaSave, activeRun: RunState | null): stri
 }
 
 export function parseSaveJson(jsonText: string): { ok: true; bundle: SaveBundle } | { ok: false; error: string } {
+  const safe = safeParseJson(jsonText);
+  if (!safe.ok) return safe;
   try {
-    const parsed = JSON.parse(jsonText) as Partial<SaveBundle>;
+    const parsed = stripDangerousKeys(safe.data) as Partial<SaveBundle>;
     if (!parsed || typeof parsed !== 'object' || !parsed.meta || typeof parsed.meta !== 'object') {
       return { ok: false, error: 'Invalid Roguemon save file: missing meta data.' };
     }
@@ -400,7 +420,7 @@ export function parseSaveJson(jsonText: string): { ok: true; bundle: SaveBundle 
     const mergedStarters: Record<number, StarterUnlock> = { ...defaults.starters };
     for (const [k, v] of Object.entries(parsed.meta.starters)) {
       const id = Number(k);
-      if (mergedStarters[id]) {
+      if (mergedStarters[id] && v && typeof v === 'object') {
         mergedStarters[id] = { ...mergedStarters[id], ...v };
       }
     }
@@ -408,13 +428,11 @@ export function parseSaveJson(jsonText: string): { ok: true; bundle: SaveBundle 
       ...defaults,
       ...parsed.meta,
       starters: mergedStarters,
-      hallOfFame: Array.isArray(parsed.meta.hallOfFame) ? parsed.meta.hallOfFame : [],
+      hallOfFame: Array.isArray(parsed.meta.hallOfFame) ? parsed.meta.hallOfFame.slice(0, 100) : [],
       settings: { ...defaults.settings, ...(parsed.meta.settings ?? {}) },
     };
-    const activeRun =
-      parsed.activeRun && Array.isArray(parsed.activeRun.party) && parsed.activeRun.party.length > 0
-        ? normalizeRunModes(parsed.activeRun)
-        : null;
+    const sanitizedRun = parsed.activeRun ? sanitizeRunState(parsed.activeRun) : null;
+    const activeRun = sanitizedRun ? normalizeRunModes(sanitizedRun) : null;
     return {
       ok: true,
       bundle: {
@@ -425,7 +443,7 @@ export function parseSaveJson(jsonText: string): { ok: true; bundle: SaveBundle 
       },
     };
   } catch (err) {
-    return { ok: false, error: `Could not parse JSON: ${(err as Error).message}` };
+    return { ok: false, error: `Could not validate save bundle: ${(err as Error).message}` };
   }
 }
 

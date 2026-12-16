@@ -33,9 +33,11 @@ interface TitleScreenProps {
   onOpenMultiplayer: () => void;
   onOpenAnimations: () => void;
   onOpenHallOfFame: () => void;
+  onOpenPrivacy: () => void;
   onToggleMute: () => void;
   onToggleHaptics: () => void;
   onToggleLowHpBeep: () => void;
+  onToggleReducedMotion: () => void;
 }
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
@@ -50,9 +52,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onOpenMultiplayer,
   onOpenAnimations,
   onOpenHallOfFame,
+  onOpenPrivacy,
   onToggleMute,
   onToggleHaptics,
   onToggleLowHpBeep,
+  onToggleReducedMotion,
 }) => {
   const menuActions = [
     ...(activeRun ? [{ id: 'continue', label: 'Continue Run', action: onContinueRun }] : []),
@@ -111,6 +115,17 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           )}
         </div>
         <div className="flex items-center gap-1.5">
+          <button
+            onClick={onToggleReducedMotion}
+            title="Toggle Reduced Motion"
+            className={`min-h-[40px] px-2 rounded border text-[10px] font-pixel ${
+              meta.settings.reducedMotion
+                ? 'bg-sky-900/60 border-sky-400 text-sky-200'
+                : 'bg-slate-900 border-slate-700 text-slate-400'
+            }`}
+          >
+            {meta.settings.reducedMotion ? 'MOTION: LOW' : 'MOTION: FULL'}
+          </button>
           <button
             onClick={() => {
               audio.unlock();
@@ -350,12 +365,22 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         </div>
       </div>
 
-      {/* Footer Hints */}
-      <div className="relative z-10 w-full text-center text-[10px] text-slate-400 py-2 shrink-0 px-3">
+      {/* Footer Hints + Privacy & Trust Notice (HYP-243 & HYP-246) */}
+      <div className="relative z-10 w-full text-center text-[10px] text-slate-400 py-2 shrink-0 px-3 flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
         <span className="hidden md:inline">
-          Keyboard: Arrow Keys / WASD to navigate · Enter / Z / Space to confirm · Esc / X to back ·{' '}
+          Keyboard: Arrows/WASD · Enter/Space · Esc ·
         </span>
-        Installable PWA for Windows & Android · Auto-saves after every wave
+        <span>Installable PWA · Local auto-save</span>
+        <button
+          type="button"
+          onClick={() => {
+            audio.playBlip();
+            onOpenPrivacy();
+          }}
+          className="text-emerald-300 hover:text-emerald-200 underline font-pixel text-[10px]"
+        >
+          Privacy &amp; Trust
+        </button>
       </div>
     </div>
   );
