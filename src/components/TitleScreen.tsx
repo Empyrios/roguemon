@@ -18,6 +18,7 @@ import {
 import { MetaSave, RunState } from '../types/pokemon';
 import { BIOMES } from '../data/biomes';
 import { SpriteImage } from './SpriteImage';
+import { handleSpotlightMove, SaveStatusPill } from './ui/VisualPrimitives';
 import { audio } from '../services/audio';
 import { useKeyboardNav } from '../hooks/useKeyboardNav';
 
@@ -109,11 +110,16 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
       {/* Top Bar: Stats + Audio / Haptics toggles */}
       <div className="relative z-10 w-full max-w-4xl mx-auto flex items-center justify-between gap-2 px-2 py-2 shrink-0">
-        <div className="flex items-center gap-2 text-[11px] font-pixel text-slate-300">
+        <div className="flex items-center gap-2 text-[11px] font-pixel text-slate-300 flex-wrap">
           <Trophy className="w-4 h-4 text-amber-400" />
           <span>Best Classic: W{meta.highestWaveClassic}</span>
           {meta.highestWaveEndless > 0 && (
             <span className="hidden sm:inline text-fuchsia-300">· Endless: W{meta.highestWaveEndless}</span>
+          )}
+          {activeRun && (
+            <span className="hidden md:inline-flex">
+              <SaveStatusPill savedAt={activeRun.updatedAt} compact />
+            </span>
           )}
         </div>
         <div className="flex items-center gap-1.5">
@@ -193,14 +199,15 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         {/* Continue Saved Run Card */}
         {activeRun && activeBiome && (
           <button
+            onMouseMove={handleSpotlightMove}
             onClick={() => {
               audio.unlock();
               audio.playConfirm();
               onContinueRun();
             }}
             onMouseEnter={() => setSelectedIdx(0)}
-            className={`w-full text-left bg-slate-900/90 hover:bg-slate-800/90 pixel-panel rounded-lg p-3.5 transition ${
-              selectedIdx === 0 ? 'ring-2 ring-amber-400 border-amber-400' : 'border-emerald-500/60'
+            className={`spotlight-surface btn-sheen w-full text-left rpg-window rounded-xl p-3.5 transition hover:-translate-y-0.5 ${
+              selectedIdx === 0 ? 'ring-2 ring-amber-400 border-amber-400' : 'border-emerald-400/65'
             }`}
           >
             <div className="flex items-center justify-between gap-2">
@@ -245,13 +252,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         {/* Primary Action Buttons */}
         <div className="w-full grid grid-cols-1 gap-2.5">
           <button
+            onMouseMove={handleSpotlightMove}
             onClick={() => {
               audio.unlock();
               audio.playConfirm();
               onNewRun();
             }}
             onMouseEnter={() => setSelectedIdx(activeRun ? 1 : 0)}
-            className={`pixel-btn w-full flex items-center justify-center gap-2.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-pixel text-sm rounded-lg border-2 border-amber-200 shadow-lg ${
+            className={`rpg-cta spotlight-surface btn-sheen min-h-[48px] w-full flex items-center justify-center gap-2.5 font-pixel text-sm rounded-xl ${
               selectedIdx === (activeRun ? 1 : 0) ? 'ring-2 ring-white' : ''
             }`}
           >

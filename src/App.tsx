@@ -923,10 +923,14 @@ export const App: React.FC = () => {
   const [biomeBanner, setBiomeBanner] = useState<string | null>(null);
   const pendingOutcomeRef = useRef<TurnResolutionResult['battleEnded']>(null);
 
-  // Sync audio & haptics settings + persist meta
+  // Sync audio, haptics & global accessibility classes + persist meta
   useEffect(() => {
     audio.configure({ muted: meta.settings.muted, volume: meta.settings.volume });
     setHapticsEnabled(meta.settings.haptics);
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('reduced-motion', Boolean(meta.settings.reducedMotion));
+      document.documentElement.classList.toggle('text-scale-large', meta.settings.textScale === 'large');
+    }
     saveMetaSave(meta);
   }, [meta]);
 
@@ -1793,6 +1797,7 @@ export const App: React.FC = () => {
                   meta.settings.battleSpeed === 1 ? 2 : meta.settings.battleSpeed === 2 ? 3 : meta.settings.battleSpeed === 3 ? 4 : 1,
               })
             }
+            onUpdateSettings={updateSettings}
             onOpenBackup={() => setShowBackup(true)}
             onReturnToTitle={() => {
               setArenaRun(null);
@@ -1831,6 +1836,7 @@ export const App: React.FC = () => {
             <AdventureMapScreen
               run={activeRun}
               partnerVoteNodeId={mpPartnerVoteNodeId}
+              reducedMotion={Boolean(meta.settings.reducedMotion)}
               onSelectNode={handleSelectMapNode}
               onSelectLead={handleSelectLead}
               onOpenFusionLab={() => setShowFusionLab(true)}
@@ -1885,6 +1891,7 @@ export const App: React.FC = () => {
                           : 1,
                 })
               }
+              onUpdateSettings={updateSettings}
               onOpenBackup={() => setShowBackup(true)}
               onReturnToTitle={() => setScreen('title')}
             />
@@ -1894,6 +1901,7 @@ export const App: React.FC = () => {
             <ShopScreen
               run={activeRun}
               hatchedNotices={hatchedNotices}
+              reducedMotion={Boolean(meta.settings.reducedMotion)}
               onBuyShopItem={handleBuyShopItem}
               onClaimLoot={handleClaimLoot}
               onReroll={handleReroll}
@@ -1906,13 +1914,18 @@ export const App: React.FC = () => {
           )}
 
           {(activeRun.phase === 'victory' || activeRun.phase === 'gameover') && (
-            <div className="h-[100dvh] w-full flex items-center justify-center p-4 bg-gradient-to-b from-slate-950 via-indigo-950/60 to-slate-950">
-              <div className="w-full max-w-md bg-slate-900 pixel-panel rounded-xl p-6 text-center space-y-4">
+            <div className="h-[100dvh] w-full flex items-center justify-center p-4 bg-gradient-to-b from-slate-950 via-indigo-950/60 to-slate-950 overflow-y-auto">
+              <div className="w-full max-w-lg fantasy-panel rounded-2xl p-6 text-center space-y-4">
                 {activeRun.phase === 'victory' ? (
                   <>
-                    <Trophy className="w-12 h-12 text-amber-400 mx-auto" />
+                    <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-amber-500/20 border-2 border-amber-400 shadow-[0_0_28px_rgba(251,191,36,0.35)] mx-auto">
+                      <Trophy className="w-9 h-9 text-amber-300" />
+                    </div>
+                    <div className="font-pixel text-[10px] text-amber-300 uppercase tracking-widest">
+                      Hall of Fame Enshrinement
+                    </div>
                     <h1 className="font-pixel-title text-xl text-amber-300">CHAMPION!</h1>
-                    <p className="text-xs text-slate-300">
+                    <p className="text-xs text-slate-300 leading-relaxed">
                       You conquered all 200 Waves of{' '}
                       {activeRun.playerMode === 'coop' ? '2P Co-op Classic' : 'Classic Mode'}!
                       Your winning team has been enshrined in your Personal Hall of Fame (+5 Egg Vouchers!).
@@ -1920,7 +1933,7 @@ export const App: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setShowHallOfFame(true)}
-                      className="pixel-btn w-full flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-500 text-white font-pixel text-xs rounded border-2 border-indigo-300"
+                      className="pixel-btn w-full flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-500 text-white font-pixel text-xs rounded-lg border-2 border-indigo-300"
                     >
                       <Trophy className="w-4 h-4 text-amber-300" /> View Personal Hall of Fame
                     </button>

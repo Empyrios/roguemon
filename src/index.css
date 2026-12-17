@@ -1,5 +1,19 @@
 @import "tailwindcss";
 
+:root {
+  --rm-bg-deep: #070b16;
+  --rm-surface: #0f172a;
+  --rm-surface-elevated: #172033;
+  --rm-border-gold: rgba(245, 197, 66, 0.45);
+  --rm-border-slate: #334155;
+  --rm-accent-gold: #fbbf24;
+  --rm-accent-emerald: #34d399;
+  --rm-accent-crimson: #f43f5e;
+  --rm-accent-sky: #38bdf8;
+  --rm-radius-outer: 14px;
+  --rm-radius-inner: 10px;
+}
+
 @layer base {
   html,
   body,
@@ -9,12 +23,17 @@
     margin: 0;
     padding: 0;
     overflow: hidden;
-    background-color: #020617;
+    background-color: var(--rm-bg-deep);
     color: #f8fafc;
     font-family: 'Inter', system-ui, -apple-system, sans-serif;
     -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
   }
+}
+
+/* Dynamic text scaling support (Atlas D09) */
+html.text-scale-large {
+  font-size: 112.5%;
 }
 
 .font-pixel {
@@ -30,7 +49,7 @@
   image-rendering: crisp-edges;
 }
 
-/* Safe area padding helpers for Android/iOS notches & gesture bars */
+/* Safe area padding helpers for Android/iOS notches & gesture bars (Atlas D03) */
 .safe-top {
   padding-top: max(0.5rem, env(safe-area-inset-top));
 }
@@ -44,7 +63,7 @@
   padding-right: max(0.5rem, env(safe-area-inset-right));
 }
 
-/* Angled PokéRogue-style HUD plates */
+/* Angled battle HUD plates with crisp fantasy trim */
 .hud-plate-enemy {
   clip-path: polygon(0 0, 100% 0, 95% 100%, 0 100%);
 }
@@ -53,24 +72,221 @@
   clip-path: polygon(5% 0, 100% 0, 100% 100%, 0 100%);
 }
 
-/* Crisp retro pixel box shadow */
-.pixel-panel {
-  border: 2px solid #334155;
+/* Luxury Obsidian-Fantasy HUD Plate (I08, I58, I64, I65) */
+.hud-card-enemy {
+  position: relative;
+  border-radius: 14px 14px 20px 6px;
+  background:
+    radial-gradient(120% 140% at 0% 0%, rgba(244, 63, 94, 0.16) 0%, transparent 55%),
+    linear-gradient(165deg, rgba(13, 18, 34, 0.97) 0%, rgba(7, 10, 20, 0.98) 100%);
+  border: 1.5px solid rgba(251, 113, 133, 0.55);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 4px 0 rgba(2, 6, 23, 0.85);
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -1px 0 rgba(2, 6, 23, 0.8),
+    0 10px 26px -6px rgba(2, 6, 23, 0.85),
+    0 0 22px -6px rgba(244, 63, 94, 0.28);
+  backdrop-filter: blur(10px);
+}
+
+.hud-card-player {
+  position: relative;
+  border-radius: 20px 6px 14px 14px;
+  background:
+    radial-gradient(120% 140% at 100% 0%, rgba(52, 211, 153, 0.18) 0%, transparent 55%),
+    linear-gradient(165deg, rgba(18, 28, 46, 0.95) 0%, rgba(8, 14, 26, 0.97) 100%);
+  border: 1.5px solid rgba(52, 211, 153, 0.58);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 0 -1px 0 rgba(2, 6, 23, 0.75),
+    0 10px 26px -6px rgba(2, 6, 23, 0.8),
+    0 0 22px -6px rgba(16, 185, 129, 0.28);
+  backdrop-filter: blur(8px);
+}
+
+/* Glossy segmented HP bar track & specular sheen */
+.hp-track {
+  background: linear-gradient(180deg, rgba(2, 6, 23, 0.95) 0%, rgba(15, 23, 42, 0.92) 100%);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.75), 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.hp-fill-sheen {
+  position: relative;
+  overflow: hidden;
+}
+
+.hp-fill-sheen::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 50% 0;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.36) 0%, rgba(255, 255, 255, 0.04) 100%);
+  pointer-events: none;
+}
+
+/* Subtle animated shimmer sweep for Hero CTA & XP bar (I17) */
+@keyframes sheen-sweep {
+  0% { transform: translateX(-140%) skewX(-20deg); }
+  100% { transform: translateX(260%) skewX(-20deg); }
+}
+
+.btn-sheen {
+  position: relative;
+  overflow: hidden;
+}
+
+.btn-sheen::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 38%;
+  left: 0;
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.22) 50%, transparent 100%);
+  transform: translateX(-140%) skewX(-20deg);
+  pointer-events: none;
+}
+
+.btn-sheen:hover:not(:disabled)::after {
+  animation: sheen-sweep 0.75s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Interactive cursor spotlight card/button (I15) */
+.spotlight-surface {
+  position: relative;
+  overflow: hidden;
+}
+
+.spotlight-surface::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    140px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(255, 255, 255, 0.14),
+    transparent 65%
+  );
+  opacity: 0;
+  transition: opacity 0.2s ease;
+  pointer-events: none;
+}
+
+.spotlight-surface:hover:not(:disabled)::before {
+  opacity: 1;
+}
+
+/* Subtle fine-grain surface overlay (I58) */
+.surface-grain {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 0);
+  background-size: 4px 4px;
+}
+
+/* Low-HP subtle pulse for player HUD border */
+@keyframes low-hp-pulse {
+  0%, 100% { box-shadow: 0 0 12px rgba(244, 63, 94, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.14); }
+  50% { box-shadow: 0 0 24px rgba(244, 63, 94, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.2); }
+}
+
+.hud-low-hp {
+  border-color: rgba(244, 63, 94, 0.85) !important;
+  animation: low-hp-pulse 1.3s ease-in-out infinite;
+}
+
+/* Crisp retro pixel fantasy panel with layered depth */
+.pixel-panel {
+  border: 2px solid #3b4b63;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    inset 0 -2px 0 rgba(2, 6, 23, 0.55),
+    0 6px 0 rgba(2, 6, 23, 0.82),
+    0 12px 28px rgba(2, 6, 23, 0.55);
+}
+
+.fantasy-panel {
+  border: 2px solid rgba(245, 197, 66, 0.38);
+  background: linear-gradient(180deg, rgba(20, 29, 48, 0.96) 0%, rgba(11, 17, 32, 0.98) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(253, 224, 71, 0.16),
+    inset 0 -2px 0 rgba(2, 6, 23, 0.65),
+    0 5px 0 rgba(2, 6, 23, 0.85),
+    0 14px 32px rgba(2, 6, 23, 0.6);
+}
+
+/* Handcrafted JRPG Gilded Double-Frame Window (Zero generic Tailwind box look) */
+.rpg-window {
+  position: relative;
+  background:
+    radial-gradient(120% 80% at 50% 0%, rgba(232, 185, 91, 0.08) 0%, transparent 55%),
+    linear-gradient(180deg, rgba(16, 21, 38, 0.96) 0%, rgba(9, 12, 24, 0.98) 100%);
+  border: 1.5px solid rgba(232, 185, 91, 0.42);
+  box-shadow:
+    inset 0 0 0 3px rgba(9, 12, 24, 0.85),
+    inset 0 0 0 4px rgba(232, 185, 91, 0.16),
+    0 18px 44px rgba(2, 4, 12, 0.78);
+  backdrop-filter: blur(12px);
+}
+
+/* Sculpted Gilded Primary CTA */
+.rpg-cta {
+  background: linear-gradient(180deg, #f7d683 0%, #e0a63b 58%, #c48422 100%);
+  border: 1.5px solid #fde9b0;
+  color: #120d05;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    0 4px 0 #7a4d0e,
+    0 10px 26px rgba(224, 166, 59, 0.3);
+  transition: transform 0.1s cubic-bezier(0.22, 1, 0.36, 1), filter 0.15s ease, box-shadow 0.15s ease;
+}
+
+.rpg-cta:hover:not(:disabled) {
+  filter: brightness(1.06);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.65),
+    0 4px 0 #7a4d0e,
+    0 12px 32px rgba(232, 185, 91, 0.45);
+}
+
+.rpg-cta:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.4),
+    0 2px 0 #7a4d0e,
+    0 4px 12px rgba(224, 166, 59, 0.25);
+}
+
+/* Unified Obsidian-Gold Camp Dock Button */
+.rpg-dock-btn {
+  background: linear-gradient(180deg, rgba(22, 28, 48, 0.88) 0%, rgba(12, 16, 30, 0.94) 100%);
+  border: 1px solid rgba(232, 185, 91, 0.24);
+  color: #e8e2d5;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 4px 12px rgba(2, 4, 12, 0.45);
+  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.12s ease, color 0.15s ease;
+}
+
+.rpg-dock-btn:hover:not(:disabled) {
+  border-color: rgba(232, 185, 91, 0.65);
+  color: #fde9b0;
+  transform: translateY(-1px);
+}
+
+.rpg-dock-btn:active:not(:disabled) {
+  transform: translateY(1px);
 }
 
 .pixel-btn {
-  min-height: 48px;
-  transition: transform 0.08s ease, filter 0.12s ease, border-color 0.12s ease;
+  min-height: 44px;
+  transition: transform 0.09s cubic-bezier(0.22, 1, 0.36, 1), filter 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 3px 0 rgba(2, 6, 23, 0.65);
+}
+
+.pixel-btn:hover:not(:disabled) {
+  filter: brightness(1.07);
 }
 
 .pixel-btn:active:not(:disabled) {
-  transform: translateY(2px);
+  transform: translateY(2px) scale(0.985);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 1px 0 rgba(2, 6, 23, 0.75);
 }
 
-/* Atlas Focus-Visible & Accessible Keyboard Ring (HYP-236) */
+/* Atlas Focus-Visible & Accessible Keyboard Ring (WCAG 2.2 AA) */
 button:focus-visible,
 input:focus-visible,
 select:focus-visible,
@@ -79,13 +295,39 @@ select:focus-visible,
   outline-offset: 2px;
 }
 
-/* Cohesive 2D Gen 5 pixel-art idle breathing/bobbing for static 2D sprites (HYP-159) */
+/* Primordial Rainbow animated shimmer border & text */
+@keyframes primordial-flow {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.primordial-bg {
+  background: linear-gradient(120deg, #f43f5e, #f59e0b, #10b981, #38bdf8, #a855f7, #ec4899, #f43f5e);
+  background-size: 300% 300%;
+  animation: primordial-flow 4s ease infinite;
+}
+
+.primordial-border {
+  border-color: #f472b6;
+  box-shadow:
+    0 0 14px rgba(236, 72, 153, 0.45),
+    0 0 24px rgba(56, 189, 248, 0.25);
+}
+
+/* Cohesive 2D Gen 5 pixel-art idle breathing/bobbing for static 2D sprites */
 @keyframes sprite-idle-bob {
   0%, 100% {
     transform: translateY(0px) scaleY(1);
   }
   50% {
-    transform: translateY(-2.5px) scaleY(1.025);
+    transform: translateY(-2.5px) scaleY(1.028);
   }
 }
 
@@ -94,18 +336,133 @@ select:focus-visible,
   transform-origin: bottom center;
 }
 
+/* Creature combat reaction animations */
+@keyframes sprite-hit-recoil {
+  0% { transform: translateX(0) scale(1); filter: brightness(1); }
+  20% { transform: translateX(-8px) scale(0.94, 1.06); filter: brightness(2.4) saturate(0.2); }
+  45% { transform: translateX(6px) scale(1.04, 0.96); filter: brightness(1.6); }
+  70% { transform: translateX(-3px) scale(0.98, 1.02); filter: brightness(1.1); }
+  100% { transform: translateX(0) scale(1); filter: brightness(1); }
+}
+
+.sprite-hit-recoil {
+  animation: sprite-hit-recoil 0.36s ease-out;
+}
+
+@keyframes sprite-heal-glow {
+  0%, 100% { filter: drop-shadow(0 0 0 rgba(52, 211, 153, 0)); }
+  50% { filter: drop-shadow(0 0 14px rgba(52, 211, 153, 0.95)) brightness(1.2); }
+}
+
+.sprite-heal-glow {
+  animation: sprite-heal-glow 0.65s ease-in-out;
+}
+
+/* Living biome atmospheric particle animations */
+@keyframes env-drift-down {
+  0% { transform: translate3d(0, -10%, 0) rotate(0deg); opacity: 0; }
+  15% { opacity: 0.85; }
+  85% { opacity: 0.85; }
+  100% { transform: translate3d(28px, 110%, 0) rotate(180deg); opacity: 0; }
+}
+
+@keyframes env-rise-up {
+  0% { transform: translate3d(0, 10%, 0) scale(0.7); opacity: 0; }
+  20% { opacity: 0.9; }
+  80% { opacity: 0.65; }
+  100% { transform: translate3d(-18px, -110%, 0) scale(1.15); opacity: 0; }
+}
+
+@keyframes env-float-mote {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(0.85); opacity: 0.25; }
+  50% { transform: translate3d(14px, -16px, 0) scale(1.2); opacity: 0.95; }
+}
+
+@keyframes env-mist-pan {
+  0% { transform: translateX(-8%); opacity: 0.22; }
+  50% { transform: translateX(8%); opacity: 0.36; }
+  100% { transform: translateX(-8%); opacity: 0.22; }
+}
+
+@keyframes env-water-shimmer {
+  0%, 100% { transform: scaleX(0.88); opacity: 0.2; }
+  50% { transform: scaleX(1.12); opacity: 0.55; }
+}
+
+@keyframes env-map-dash {
+  to {
+    stroke-dashoffset: -20;
+  }
+}
+
+.animate-map-dash {
+  animation: env-map-dash 1.1s linear infinite;
+}
+
+.env-drift-down {
+  animation: env-drift-down var(--env-dur, 7s) linear infinite;
+  animation-delay: var(--env-delay, 0s);
+}
+
+.env-rise-up {
+  animation: env-rise-up var(--env-dur, 5.5s) ease-out infinite;
+  animation-delay: var(--env-delay, 0s);
+}
+
+.env-float-mote {
+  animation: env-float-mote var(--env-dur, 4.5s) ease-in-out infinite;
+  animation-delay: var(--env-delay, 0s);
+}
+
+.env-mist-pan {
+  animation: env-mist-pan 11s ease-in-out infinite;
+}
+
+.env-water-shimmer {
+  animation: env-water-shimmer 3.2s ease-in-out infinite;
+  animation-delay: var(--env-delay, 0s);
+}
+
+/* Honour system & in-app Reduced Motion (Atlas Accessibility Mandatory) */
 @media (prefers-reduced-motion: reduce) {
-  .sprite-idle-bob {
+  .sprite-idle-bob,
+  .sprite-hit-recoil,
+  .sprite-heal-glow,
+  .env-drift-down,
+  .env-rise-up,
+  .env-float-mote,
+  .env-mist-pan,
+  .env-water-shimmer,
+  .animate-map-dash,
+  .primordial-bg,
+  .hud-low-hp,
+  .btn-sheen::after {
     animation: none !important;
   }
+}
+
+.reduced-motion .sprite-idle-bob,
+.reduced-motion .sprite-hit-recoil,
+.reduced-motion .sprite-heal-glow,
+.reduced-motion .env-drift-down,
+.reduced-motion .env-rise-up,
+.reduced-motion .env-float-mote,
+.reduced-motion .env-mist-pan,
+.reduced-motion .env-water-shimmer,
+.reduced-motion .animate-map-dash,
+.reduced-motion .primordial-bg,
+.reduced-motion .hud-low-hp,
+.reduced-motion .btn-sheen::after {
+  animation: none !important;
+  transition-duration: 0.01ms !important;
 }
 
 /* Subtle CRT / GBA scanlines for battle stage */
 .battle-scanlines {
   background-image: repeating-linear-gradient(
     to bottom,
-    rgba(255, 255, 255, 0.025) 0px,
-    rgba(255, 255, 255, 0.025) 1px,
+    rgba(255, 255, 255, 0.022) 0px,
+    rgba(255, 255, 255, 0.022) 1px,
     transparent 1px,
     transparent 3px
   );
@@ -117,7 +474,7 @@ select:focus-visible,
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #0f172a;
+  background: #0b1120;
 }
 ::-webkit-scrollbar-thumb {
   background: #334155;

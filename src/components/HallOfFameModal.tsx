@@ -15,6 +15,7 @@ import {
 } from '../data/exceptionalCreatures';
 import { SpriteImage } from './SpriteImage';
 import { TypeBadge } from './TypeBadge';
+import { RollingCounter, SpringTabBar } from './ui/VisualPrimitives';
 import { audio } from '../services/audio';
 
 interface HallOfFameModalProps {
@@ -61,9 +62,9 @@ export const HallOfFameModal: React.FC<HallOfFameModalProps> = ({
       aria-modal="true"
       aria-label="Personal Hall of Fame"
     >
-      <div className="w-full max-w-4xl max-h-[92dvh] bg-slate-900 pixel-panel rounded-xl flex flex-col overflow-hidden">
+      <div className="w-full max-w-4xl max-h-[92dvh] rpg-window rounded-2xl flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between gap-2 px-4 py-3 bg-gradient-to-r from-amber-950/80 via-slate-900 to-indigo-950/80 border-b border-slate-700 shrink-0">
+        <div className="flex items-center justify-between gap-2 px-5 py-3.5 bg-[#0c1020]/95 border-b border-[#e8b95b]/25 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <Trophy className="w-5 h-5 text-amber-400 shrink-0" />
             <div className="min-w-0">
@@ -71,39 +72,24 @@ export const HallOfFameModal: React.FC<HallOfFameModalProps> = ({
                 HALL OF FAME &amp; ECHO ARENA
               </h2>
               <p className="text-[11px] text-slate-300 truncate">
-                Immutable Champion snapshots · Isolated Arena &amp; Curated Challenges (active run untouched)
+                Private Local Champion Archive · Isolated Echo Rematches · No automatic public sharing
               </p>
             </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
+            <SpringTabBar
+              layoutGroupId="hof-tabs"
+              activeId={tab}
+              reducedMotion={Boolean(meta.settings.reducedMotion)}
+              onChange={(id) => {
                 audio.playBlip();
-                setTab('hof');
+                setTab(id);
               }}
-              className={`px-2.5 py-1.5 rounded font-pixel text-[10px] border ${
-                tab === 'hof'
-                  ? 'bg-amber-500 text-slate-950 border-amber-200'
-                  : 'bg-slate-800 text-slate-300 border-slate-700'
-              }`}
-            >
-              Echo Arena ({entries.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                audio.playBlip();
-                setTab('curated');
-              }}
-              className={`px-2.5 py-1.5 rounded font-pixel text-[10px] border ${
-                tab === 'curated'
-                  ? 'bg-fuchsia-500 text-slate-950 border-fuchsia-200'
-                  : 'bg-slate-800 text-slate-300 border-slate-700'
-              }`}
-            >
-              Curated ({CURATED_ECHO_CHALLENGES.length})
-            </button>
+              tabs={[
+                { id: 'hof', label: 'Echo Arena', badge: entries.length },
+                { id: 'curated', label: 'Curated', badge: CURATED_ECHO_CHALLENGES.length },
+              ]}
+            />
             <button
               type="button"
               onClick={() => {
@@ -344,7 +330,8 @@ export const HallOfFameModal: React.FC<HallOfFameModalProps> = ({
                       <Users className="w-3 h-3" /> Caught / Gold
                     </div>
                     <div className="font-pixel text-xs text-emerald-300 mt-0.5">
-                      {activeEntry.pokemonCaught} · {activeEntry.goldFinal}G
+                      <RollingCounter value={activeEntry.pokemonCaught} reducedMotion={Boolean(meta.settings.reducedMotion)} /> ·{' '}
+                      <RollingCounter value={activeEntry.goldFinal} suffix="G" reducedMotion={Boolean(meta.settings.reducedMotion)} />
                     </div>
                   </div>
                   <div className="bg-slate-950 border border-slate-800 rounded-lg p-2">

@@ -4,6 +4,7 @@ import { BiomeId } from '../types/pokemon';
 
 interface BattleBackdropProps {
   biomeId: BiomeId;
+  reducedMotion?: boolean;
 }
 
 const BIOME_BG_PATHS: Record<BiomeId, string> = {
@@ -25,9 +26,138 @@ const BIOME_BG_PATHS: Record<BiomeId, string> = {
   space: './backgrounds/space.jpg',
 };
 
-export const BattleBackdrop: React.FC<BattleBackdropProps> = ({ biomeId }) => {
+interface BiomeAtmosphereSpec {
+  tintGradient: string;
+  particleKind: 'leaves' | 'snow' | 'embers' | 'fireflies' | 'water' | 'mist' | 'sparks' | 'stars' | 'petals' | 'dust';
+  particleColor: string;
+  secondaryColor: string;
+  mistColor?: string;
+}
+
+const BIOME_ATMOSPHERE: Record<BiomeId, BiomeAtmosphereSpec> = {
+  town: {
+    tintGradient: 'linear-gradient(180deg, rgba(254, 243, 199, 0.12) 0%, transparent 45%, rgba(15, 23, 42, 0.35) 100%)',
+    particleKind: 'petals',
+    particleColor: '#fef08a',
+    secondaryColor: '#fbcfe8',
+  },
+  plains: {
+    tintGradient: 'linear-gradient(180deg, rgba(253, 224, 71, 0.12) 0%, transparent 50%, rgba(20, 83, 45, 0.25) 100%)',
+    particleKind: 'petals',
+    particleColor: '#fde68a',
+    secondaryColor: '#bbf7d0',
+  },
+  forest: {
+    tintGradient: 'linear-gradient(180deg, rgba(22, 101, 52, 0.24) 0%, transparent 45%, rgba(2, 44, 34, 0.42) 100%)',
+    particleKind: 'leaves',
+    particleColor: '#4ade80',
+    secondaryColor: '#a3e635',
+    mistColor: 'rgba(134, 239, 172, 0.12)',
+  },
+  beach: {
+    tintGradient: 'linear-gradient(180deg, rgba(56, 189, 248, 0.14) 0%, transparent 48%, rgba(217, 119, 6, 0.2) 100%)',
+    particleKind: 'water',
+    particleColor: '#e0f2fe',
+    secondaryColor: '#7dd3fc',
+  },
+  lake: {
+    tintGradient: 'linear-gradient(180deg, rgba(14, 165, 233, 0.16) 0%, transparent 50%, rgba(12, 74, 110, 0.38) 100%)',
+    particleKind: 'water',
+    particleColor: '#bae6fd',
+    secondaryColor: '#38bdf8',
+    mistColor: 'rgba(186, 230, 253, 0.14)',
+  },
+  swamp: {
+    tintGradient: 'linear-gradient(180deg, rgba(54, 83, 20, 0.28) 0%, transparent 45%, rgba(15, 23, 42, 0.5) 100%)',
+    particleKind: 'mist',
+    particleColor: '#a3e635',
+    secondaryColor: '#86efac',
+    mistColor: 'rgba(163, 230, 53, 0.16)',
+  },
+  desert: {
+    tintGradient: 'linear-gradient(180deg, rgba(251, 191, 36, 0.18) 0%, transparent 48%, rgba(120, 53, 15, 0.34) 100%)',
+    particleKind: 'dust',
+    particleColor: '#fde68a',
+    secondaryColor: '#f59e0b',
+  },
+  cave: {
+    tintGradient: 'linear-gradient(180deg, rgba(15, 23, 42, 0.45) 0%, transparent 50%, rgba(28, 25, 23, 0.55) 100%)',
+    particleKind: 'dust',
+    particleColor: '#d6d3d1',
+    secondaryColor: '#fbbf24',
+  },
+  dojo: {
+    tintGradient: 'linear-gradient(180deg, rgba(153, 27, 27, 0.18) 0%, transparent 50%, rgba(24, 24, 27, 0.42) 100%)',
+    particleKind: 'petals',
+    particleColor: '#fda4af',
+    secondaryColor: '#fef08a',
+  },
+  snowfield: {
+    tintGradient: 'linear-gradient(180deg, rgba(186, 230, 253, 0.22) 0%, transparent 50%, rgba(15, 23, 42, 0.32) 100%)',
+    particleKind: 'snow',
+    particleColor: '#f8fafc',
+    secondaryColor: '#bae6fd',
+    mistColor: 'rgba(224, 242, 254, 0.14)',
+  },
+  volcano: {
+    tintGradient: 'linear-gradient(180deg, rgba(124, 45, 18, 0.26) 0%, transparent 45%, rgba(234, 88, 12, 0.24) 100%)',
+    particleKind: 'embers',
+    particleColor: '#fb923c',
+    secondaryColor: '#fef08a',
+  },
+  power_plant: {
+    tintGradient: 'linear-gradient(180deg, rgba(30, 41, 59, 0.35) 0%, transparent 50%, rgba(250, 204, 21, 0.14) 100%)',
+    particleKind: 'sparks',
+    particleColor: '#fde047',
+    secondaryColor: '#38bdf8',
+  },
+  graveyard: {
+    tintGradient: 'linear-gradient(180deg, rgba(49, 46, 129, 0.34) 0%, transparent 48%, rgba(15, 23, 42, 0.55) 100%)',
+    particleKind: 'mist',
+    particleColor: '#c4b5fd',
+    secondaryColor: '#818cf8',
+    mistColor: 'rgba(167, 139, 250, 0.16)',
+  },
+  fairy_glade: {
+    tintGradient: 'linear-gradient(180deg, rgba(190, 24, 93, 0.16) 0%, transparent 48%, rgba(88, 28, 135, 0.3) 100%)',
+    particleKind: 'fireflies',
+    particleColor: '#f9a8d4',
+    secondaryColor: '#fde047',
+  },
+  abyss: {
+    tintGradient: 'linear-gradient(180deg, rgba(88, 28, 135, 0.35) 0%, transparent 48%, rgba(2, 6, 23, 0.6) 100%)',
+    particleKind: 'stars',
+    particleColor: '#d8b4fe',
+    secondaryColor: '#38bdf8',
+    mistColor: 'rgba(192, 132, 252, 0.14)',
+  },
+  space: {
+    tintGradient: 'linear-gradient(180deg, rgba(15, 23, 42, 0.38) 0%, transparent 50%, rgba(30, 58, 138, 0.35) 100%)',
+    particleKind: 'stars',
+    particleColor: '#e0f2fe',
+    secondaryColor: '#f472b6',
+  },
+};
+
+// Deterministic lightweight particle layout (zero Math.random in render)
+const AMBIENT_SEEDS = [
+  { left: 7, top: 18, dur: 6.8, delay: -1.2, size: 5 },
+  { left: 19, top: 62, dur: 5.4, delay: -3.1, size: 4 },
+  { left: 31, top: 28, dur: 7.5, delay: -0.6, size: 6 },
+  { left: 44, top: 72, dur: 6.1, delay: -4.4, size: 4 },
+  { left: 57, top: 22, dur: 5.9, delay: -2.0, size: 5 },
+  { left: 69, top: 58, dur: 7.2, delay: -5.1, size: 6 },
+  { left: 82, top: 34, dur: 5.2, delay: -1.8, size: 4 },
+  { left: 91, top: 68, dur: 6.6, delay: -3.9, size: 5 },
+  { left: 14, top: 44, dur: 8.1, delay: -2.7, size: 4 },
+  { left: 63, top: 42, dur: 6.3, delay: -0.9, size: 5 },
+];
+
+export const BattleBackdrop: React.FC<BattleBackdropProps> = ({ biomeId, reducedMotion = false }) => {
+  const atmo = BIOME_ATMOSPHERE[biomeId] ?? BIOME_ATMOSPHERE.town;
+
   return (
-    <div className="absolute inset-0 pointer-events-none overflow-hidden select-none bg-slate-950">
+    <div className="absolute inset-0 pointer-events-none overflow-hidden select-none bg-slate-950" aria-hidden="true">
       <AnimatePresence mode="sync">
         <motion.img
           key={biomeId}
@@ -36,15 +166,118 @@ export const BattleBackdrop: React.FC<BattleBackdropProps> = ({ biomeId }) => {
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.45 }}
+          transition={{ duration: reducedMotion ? 0.05 : 0.45 }}
           className="absolute inset-0 w-full h-full object-cover object-center pixelated"
           draggable={false}
         />
       </AnimatePresence>
 
+      {/* Biome-matched atmospheric lighting gradient */}
+      <div className="absolute inset-0" style={{ background: atmo.tintGradient }} />
+
+      {/* Living Biome Atmospheric Layers (automatically paused in Reduced Motion) */}
+      {!reducedMotion && (
+        <div className="absolute inset-0 overflow-hidden">
+          {/* Drifting atmospheric mist for forest / lake / swamp / snowfield / graveyard / abyss */}
+          {atmo.mistColor && (
+            <div
+              className="env-mist-pan absolute -inset-x-12 bottom-0 h-2/5 blur-2xl"
+              style={{
+                background: `radial-gradient(ellipse at 50% 85%, ${atmo.mistColor} 0%, transparent 72%)`,
+              }}
+            />
+          )}
+
+          {/* Water shimmer lines for beach / lake */}
+          {atmo.particleKind === 'water' &&
+            [0, 1, 2, 3, 4].map((i) => (
+              <div
+                key={`water-${i}`}
+                className="env-water-shimmer absolute h-[2px] rounded-full"
+                style={
+                  {
+                    left: `${12 + i * 17}%`,
+                    top: `${54 + (i % 3) * 9}%`,
+                    width: `${28 + (i % 2) * 20}px`,
+                    backgroundColor: i % 2 === 0 ? atmo.particleColor : atmo.secondaryColor,
+                    '--env-delay': `${-i * 0.65}s`,
+                  } as React.CSSProperties
+                }
+              />
+            ))}
+
+          {/* Falling leaves / snow / petals */}
+          {(atmo.particleKind === 'leaves' || atmo.particleKind === 'snow' || atmo.particleKind === 'petals') &&
+            AMBIENT_SEEDS.map((p, idx) => (
+              <span
+                key={`fall-${idx}`}
+                className={`env-drift-down absolute ${
+                  atmo.particleKind === 'snow'
+                    ? 'rounded-full'
+                    : 'rounded-tl-full rounded-br-full'
+                }`}
+                style={
+                  {
+                    left: `${p.left}%`,
+                    top: `-6%`,
+                    width: `${atmo.particleKind === 'leaves' ? p.size + 3 : p.size}px`,
+                    height: `${p.size}px`,
+                    backgroundColor: idx % 2 === 0 ? atmo.particleColor : atmo.secondaryColor,
+                    boxShadow: atmo.particleKind === 'snow' ? '0 0 6px rgba(255,255,255,0.65)' : undefined,
+                    '--env-dur': `${p.dur}s`,
+                    '--env-delay': `${p.delay}s`,
+                  } as React.CSSProperties
+                }
+              />
+            ))}
+
+          {/* Rising volcanic embers / ghostly mist wisps / electric sparks */}
+          {(atmo.particleKind === 'embers' || atmo.particleKind === 'mist' || atmo.particleKind === 'sparks') &&
+            AMBIENT_SEEDS.map((p, idx) => (
+              <span
+                key={`rise-${idx}`}
+                className="env-rise-up absolute rounded-full"
+                style={
+                  {
+                    left: `${p.left}%`,
+                    bottom: `-5%`,
+                    width: `${atmo.particleKind === 'mist' ? p.size + 4 : p.size}px`,
+                    height: `${atmo.particleKind === 'sparks' ? p.size + 3 : p.size}px`,
+                    backgroundColor: idx % 2 === 0 ? atmo.particleColor : atmo.secondaryColor,
+                    boxShadow: `0 0 8px ${idx % 2 === 0 ? atmo.particleColor : atmo.secondaryColor}`,
+                    '--env-dur': `${atmo.particleKind === 'sparks' ? p.dur * 0.6 : p.dur}s`,
+                    '--env-delay': `${p.delay}s`,
+                  } as React.CSSProperties
+                }
+              />
+            ))}
+
+          {/* Floating fireflies / dust motes / cosmic stars */}
+          {(atmo.particleKind === 'fireflies' || atmo.particleKind === 'dust' || atmo.particleKind === 'stars') &&
+            AMBIENT_SEEDS.map((p, idx) => (
+              <span
+                key={`mote-${idx}`}
+                className="env-float-mote absolute rounded-full"
+                style={
+                  {
+                    left: `${p.left}%`,
+                    top: `${p.top}%`,
+                    width: `${atmo.particleKind === 'stars' ? p.size - 1 : p.size}px`,
+                    height: `${atmo.particleKind === 'stars' ? p.size - 1 : p.size}px`,
+                    backgroundColor: idx % 2 === 0 ? atmo.particleColor : atmo.secondaryColor,
+                    boxShadow: `0 0 ${atmo.particleKind === 'fireflies' ? 10 : 6}px ${atmo.particleColor}`,
+                    '--env-dur': `${p.dur * 0.85}s`,
+                    '--env-delay': `${p.delay}s`,
+                  } as React.CSSProperties
+                }
+              />
+            ))}
+        </div>
+      )}
+
       {/* Subtle atmospheric vignette so HUD plates and Pokémon sprites pop cleanly */}
-      <div className="absolute inset-0 bg-gradient-to-b from-slate-950/25 via-transparent to-slate-950/35" />
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,transparent_62%,rgba(2,6,23,0.42)_100%)]" />
+      <div className="absolute inset-0 bg-gradient-to-b from-slate-950/25 via-transparent to-slate-950/38" />
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,transparent_60%,rgba(2,6,23,0.44)_100%)]" />
     </div>
   );
 };
@@ -99,11 +332,11 @@ export const BattlePad: React.FC<{
       {/* Ground drop shadow beneath the platform */}
       <div
         className="absolute inset-x-1 -bottom-1.5 h-[70%] rounded-[50%] blur-[3px]"
-        style={{ background: 'rgba(2, 6, 23, 0.62)' }}
+        style={{ background: 'rgba(2, 6, 23, 0.65)' }}
       />
       {/* 3D platform underside / cliff rim */}
       <div
-        className="absolute inset-x-0 top-[22%] bottom-[-4px] rounded-[50%] border border-slate-950/70"
+        className="absolute inset-x-0 top-[22%] bottom-[-4px] rounded-[50%] border border-slate-950/75"
         style={{ background: pal.side }}
       />
       {/* Main elliptical platform surface */}
@@ -123,7 +356,7 @@ export const BattlePad: React.FC<{
         <div
           className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[58%] h-[46%] rounded-[50%]"
           style={{
-            background: 'radial-gradient(ellipse at center, rgba(2,6,23,0.48) 0%, transparent 75%)',
+            background: 'radial-gradient(ellipse at center, rgba(2,6,23,0.5) 0%, transparent 75%)',
           }}
         />
       </div>

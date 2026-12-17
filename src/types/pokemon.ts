@@ -718,6 +718,9 @@ export interface MetaSave {
     battleSpeed: 1 | 2 | 3 | 4;
     reducedMotion?: boolean;
     skipAnimations?: boolean;
+    screenShake?: boolean;
+    screenFlash?: boolean;
+    textScale?: 'normal' | 'large';
   };
 }
 
