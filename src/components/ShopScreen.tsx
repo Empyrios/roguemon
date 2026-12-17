@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
-import { RefreshCw, ArrowRightLeft, Coins, Sparkles, ArrowRight, Info } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { motion } from 'framer-motion';
+import { RefreshCw, ArrowRightLeft, Coins, Sparkles, ArrowRight, Info, FastForward } from 'lucide-react';
 import { MoveUpgradeKind, PokemonInstance, RunState } from '../types/pokemon';
 import { getItem, RARITY_META, SHOP_ITEMS } from '../data/items';
 import { getMove } from '../data/moves';
@@ -11,11 +12,13 @@ import { BIOMES } from '../data/biomes';
 import { getRerollCost } from '../engine/runEngine';
 import { SpriteImage } from './SpriteImage';
 import { PokemonInspectModal } from './InspectModal';
+import { handleSpotlightMove, RARITY_VISUALS, RarityBadge, resolveRarityTier, RollingCounter, SaveStatusPill } from './ui/VisualPrimitives';
 import { audio } from '../services/audio';
 
 interface ShopScreenProps {
   run: RunState;
   hatchedNotices: Array<{ speciesId: number; shiny: boolean; candies: number }>;
+  reducedMotion?: boolean;
   onBuyShopItem: (itemId: string, targetPartyIndex?: number) => { ok: boolean; message: string };
   onClaimLoot: (optionId: string, targetPartyIndex?: number) => { ok: boolean; message: string };
   onReroll: () => boolean;
@@ -29,6 +32,7 @@ interface ShopScreenProps {
 export const ShopScreen: React.FC<ShopScreenProps> = ({
   run,
   hatchedNotices,
+  reducedMotion = false,
   onBuyShopItem,
   onClaimLoot,
   onReroll,
@@ -44,6 +48,26 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [transferMode, setTransferMode] = useState<{ fromIdx: number; itemId: string } | null>(null);
   const [inspectMon, setInspectMon] = useState<PokemonInstance | null>(null);
+  const [hoveredLootId, setHoveredLootId] = useState<string | null>(null);
+  const [revealSkipped, setRevealSkipped] = useState(reducedMotion);
+  const [revealDone, setRevealDone] = useState(reducedMotion);
+
+  const lootSignature = run.lootOptions.map((o) => o.id).join('|');
+  useEffect(() => {
+    if (reducedMotion) {
+      setRevealSkipped(true);
+      setRevealDone(true);
+      return;
+    }
+    setRevealSkipped(false);
+    setRevealDone(false);
+    const maxMs = Math.max(
+      260,
+      ...run.lootOptions.map((o, i) => (RARITY_VISUALS[resolveRarityTier(o.rarity)]?.revealDurationMs ?? 300) + i * 110)
+    );
+    const timer = window.setTimeout(() => setRevealDone(true), Math.min(1300, maxMs));
+    return () => window.clearTimeout(timer);
+  }, [lootSignature, reducedMotion]);
 
   const biome = BIOMES[run.biomeId];
   const rerollCost = getRerollCost(run);
@@ -79,10 +103,13 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
   return (
     <div className="h-[100dvh] w-full flex flex-col bg-slate-950 safe-top safe-bottom safe-x overflow-hidden">
       {/* Top Status Bar */}
-      <div className="px-3 py-2 bg-slate-900 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
+      <div className="px-3.5 py-2.5 bg-[#0a0e1d]/95 backdrop-blur-md border-b border-[#e8b95b]/30 shadow-[0_6px_22px_rgba(2,6,23,0.75)] flex items-center justify-between gap-2 shrink-0">
         <div>
-          <div className="font-pixel text-xs sm:text-sm text-emerald-300">
-            WAVE {run.wave} CLEARED!
+          <div className="font-pixel text-xs sm:text-sm text-emerald-300 flex items-center gap-2">
+            <span>WAVE {run.wave} CLEARED!</span>
+            <span className="hidden sm:inline-flex">
+              <SaveStatusPill savedAt={run.updatedAt} compact />
+            </span>
           </div>
           <div className="text-[11px] text-slate-400">
             {biome.name} ({run.biomeWave}/10) · Cap Lv.{run.levelCap}
@@ -103,7 +130,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
           )}
           <div className="flex items-center gap-1.5 bg-amber-500/15 border border-amber-400/60 px-2.5 py-1 rounded font-pixel text-xs text-amber-300">
             <Coins className="w-4 h-4" />
-            {run.gold}G
+            <RollingCounter value={run.gold} suffix="G" reducedMotion={reducedMotion} />
           </div>
           <button
             onClick={() => {
@@ -307,7 +334,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
           })()}
 
           {/* TOP BAR: PAID GOLD SHOP */}
-        <div className="bg-slate-900/90 pixel-panel rounded-lg p-3 space-y-2">
+        <div className="rpg-window rounded-2xl p-3.5 space-y-2.5">
           <div className="flex items-center justify-between">
             <h2 className="font-pixel text-xs text-amber-300 uppercase">Poké Mart (Spend Gold)</h2>
             <span className="text-[11px] text-slate-400">
@@ -354,10 +381,24 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
 
         {/* BOTTOM CARDS: FREE LOOT ROLL (1 OF 3) */}
         <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="font-pixel text-xs sm:text-sm text-white uppercase">
-              Choose 1 Free Wave Reward
-            </h2>
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2">
+              <h2 className="font-pixel text-xs sm:text-sm text-white uppercase">
+                Choose 1 Free Wave Reward
+              </h2>
+              {!revealDone && !revealSkipped && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRevealSkipped(true);
+                    setRevealDone(true);
+                  }}
+                  className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 font-pixel text-[9px] text-amber-300 inline-flex items-center gap-1"
+                >
+                  <FastForward className="w-3 h-3" /> Skip Reveal
+                </button>
+              )}
+            </div>
             <button
               disabled={run.gold < rerollCost}
               onClick={handleReroll}
@@ -459,21 +500,48 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            {run.lootOptions.map((opt) => {
+            {run.lootOptions.map((opt, idx) => {
               const isRelic = opt.itemId.startsWith('relic:');
               const relicDef = isRelic ? getRelic(opt.itemId.slice('relic:'.length)) : undefined;
               const item = isRelic ? null : getItem(opt.itemId);
               const rm = RARITY_META[opt.rarity];
+              const rv = RARITY_VISUALS[resolveRarityTier(opt.rarity)] ?? RARITY_VISUALS.normal;
+              const highTier = rv.tierRank >= 5;
+              const instant = reducedMotion || revealSkipped;
+
               return (
-                <button
+                <motion.button
                   key={opt.id}
+                  initial={
+                    instant
+                      ? { opacity: 1, y: 0, scale: 1 }
+                      : { opacity: 0, y: highTier ? 18 : 10, scale: highTier ? 0.92 : 0.97 }
+                  }
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  transition={
+                    instant
+                      ? { duration: 0.01 }
+                      : {
+                          duration: Math.min(0.65, rv.revealDurationMs / 1000),
+                          delay: idx * 0.09,
+                          type: 'spring',
+                          stiffness: highTier ? 240 : 340,
+                          damping: 22,
+                        }
+                  }
+                  onMouseMove={handleSpotlightMove}
+                  onMouseEnter={() => setHoveredLootId(opt.id)}
+                  onFocus={() => setHoveredLootId(opt.id)}
                   onClick={() => handleClaim(opt.id)}
-                  className={`pixel-btn bg-gradient-to-b ${rm.bg} border-2 ${rm.border} shadow-lg ${rm.glow} hover:brightness-110 rounded-xl p-3.5 flex flex-col items-center text-center gap-2`}
+                  style={
+                    highTier
+                      ? { boxShadow: `0 0 ${rv.tierRank * 3}px ${rv.glowColor}` }
+                      : undefined
+                  }
+                  className={`spotlight-surface btn-sheen pixel-btn bg-gradient-to-b ${rm.bg} border-2 ${rv.borderClass} shadow-lg ${rm.glow} hover:brightness-110 hover:-translate-y-0.5 rounded-2xl p-4 flex flex-col items-center text-center gap-2 relative overflow-hidden`}
                 >
                   <div className="flex items-center gap-1 flex-wrap justify-center">
-                    <span className={`px-2 py-0.5 rounded font-pixel text-[9px] uppercase ${rm.badge}`}>
-                      {rm.label} TIER
-                    </span>
+                    <RarityBadge rarity={opt.rarity} />
                     {relicDef && (
                       <span className="px-1.5 py-0.5 rounded font-pixel text-[9px] uppercase bg-indigo-500 text-white">
                         TEAM RELIC
@@ -513,10 +581,43 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                       <p className="text-[11px] text-slate-300 leading-snug">{item.description}</p>
                     </>
                   ) : null}
-                </button>
+                </motion.button>
               );
             })}
           </div>
+
+          {/* Side-by-Side Equipment Preview for Hovered Reward (Issue #127) */}
+          {(() => {
+            const targetMon = run.party[selectedPartyIdx];
+            const hoveredOpt = run.lootOptions.find((o) => o.id === hoveredLootId);
+            if (!targetMon || !hoveredOpt || hoveredOpt.itemId.startsWith('relic:')) return null;
+            const previewItem = getItem(hoveredOpt.itemId);
+            const existing = targetMon.heldItems.find((h) => h.itemId === previewItem.id);
+            const targetSp = getSpecies(targetMon.speciesId);
+            return (
+              <div className="bg-slate-950/85 border border-amber-400/45 rounded-xl p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <SpriteImage speciesId={targetMon.speciesId} variant="icon" shiny={targetMon.shiny} className="w-8 h-8 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="font-pixel text-[10px] text-amber-300 uppercase">
+                      Equipment Preview · {targetSp.name}
+                    </div>
+                    <div className="text-[11px] text-slate-300 truncate">
+                      {existing
+                        ? `Stacks ${previewItem.name}: x${existing.count} → x${existing.count + hoveredOpt.quantity}`
+                        : `Equips / Applies: ${hoveredOpt.quantity > 1 ? `${hoveredOpt.quantity}x ` : ''}${previewItem.name}`}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <RarityBadge rarity={hoveredOpt.rarity} compact />
+                  <span className="font-pixel text-[9px] text-emerald-300">
+                    Held Slots: {targetMon.heldItems.length}
+                  </span>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       </div>
 

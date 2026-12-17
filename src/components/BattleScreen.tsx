@@ -43,7 +43,14 @@ import { expForLevel, getEffectiveTypes } from '../engine/stats';
 import { SpriteImage } from './SpriteImage';
 import { TypeBadge } from './TypeBadge';
 import { BattleBackdrop, BattlePad } from './BattleBackdrop';
-import { ActiveMoveAnim, MoveAnimationLayer } from './MoveAnimationLayer';
+import { ActiveMoveAnim, ActiveSecondaryFx, MoveAnimationLayer } from './MoveAnimationLayer';
+import { CinematicBannerData, CinematicOverlay } from './CinematicOverlay';
+import {
+  handleSpotlightMove,
+  RollingCounter,
+  SaveStatusPill,
+  SquashSwitch,
+} from './ui/VisualPrimitives';
 import { getEffectiveMoveAnimMs } from '../data/moveAnimations';
 import { MoveInspectModal, PokemonInspectModal } from './InspectModal';
 import { audio } from '../services/audio';
@@ -170,6 +177,7 @@ interface BattleScreenProps {
   onEventsFinished: () => void;
   onToggleMute: () => void;
   onToggleSpeed: () => void;
+  onUpdateSettings?: (patch: Partial<MetaSave['settings']>) => void;
   onOpenBackup: () => void;
   onReturnToTitle: () => void;
 }
@@ -184,6 +192,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
   onEventsFinished,
   onToggleMute,
   onToggleSpeed,
+  onUpdateSettings,
   onOpenBackup,
   onReturnToTitle,
 }) => {
@@ -205,7 +214,13 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
   const [floatingTexts, setFloatingTexts] = useState<FloatingHitText[]>([]);
   const [ballAnim, setBallAnim] = useState<{ active: boolean; ballId: string; shakes: number; caught: boolean } | null>(null);
   const [activeMoveAnim, setActiveMoveAnim] = useState<ActiveMoveAnim | null>(null);
+  const [secondaryFx, setSecondaryFx] = useState<ActiveSecondaryFx | null>(null);
+  const [cinematicBanner, setCinematicBanner] = useState<CinematicBannerData | null>(null);
+  const [abilityRibbon, setAbilityRibbon] = useState<{ side: 'player' | 'enemy'; title: string; detail: string } | null>(null);
   const floatIdRef = useRef(1);
+  const reducedMotion = Boolean(meta.settings.reducedMotion);
+  const allowShake = !reducedMotion && meta.settings.screenShake !== false;
+  const allowFlash = !reducedMotion && meta.settings.screenFlash !== false;
 
   const biome = BIOMES[run.biomeId];
   const player = run.party[run.activePartyIndex] ?? run.party[0];
@@ -266,13 +281,49 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
     return () => clearTimeout(timer);
   }, [autoBattle, isAnimating, requiresForcedSwitch, pauseOpen, pendingEvents.length, run.wave, player.hp, enemy.hp]);
 
-  // Set opening wave message when idle and empty
+  // Set opening wave message + non-blocking cinematic intro for Boss / Rival / Echo Finale
   useEffect(() => {
     if (pendingEvents.length === 0 && !isAnimating) {
       if (run.encounter.type === 'trainer') {
+        const isEcho =
+          run.wave === 200 ||
+          (run.encounter.trainerTitle ?? '').toLowerCase().includes('echo') ||
+          (run.encounter.trainerName ?? '').toLowerCase().includes('echo');
+        const isRival = (run.encounter.trainerTitle ?? '').toLowerCase().includes('rival');
         setLogText(`${run.encounter.trainerTitle} ${run.encounter.trainerName} challenges you!`);
+        if (run.encounter.activeEnemyIndex === 0) {
+          if (isEcho) {
+            setCinematicBanner({
+              id: ++floatIdRef.current,
+              kind: 'echo_finale',
+              eyebrow: 'WAVE 200 · ECHO FINALE',
+              title: `${run.encounter.trainerTitle ?? 'Champion Echo'} ${run.encounter.trainerName ?? ''}`.trim(),
+              subtitle: 'Confront the preserved Echo of your Hall of Fame champion team!',
+              durationMs: 2200,
+            });
+          } else if (isRival) {
+            setCinematicBanner({
+              id: ++floatIdRef.current,
+              kind: 'rival_intro',
+              eyebrow: 'PERSISTENT RIVAL ENCOUNTER',
+              title: `${run.encounter.trainerTitle} ${run.encounter.trainerName}`,
+              subtitle: 'Your rival has adapted their team to counter your journey.',
+              durationMs: 1850,
+            });
+          }
+        }
       } else if (run.encounter.type === 'boss') {
         setLogText(`A Boss ${enemyDisplayName} appeared! Break its shields!`);
+        if (run.encounter.activeEnemyIndex === 0) {
+          setCinematicBanner({
+            id: ++floatIdRef.current,
+            kind: 'boss_intro',
+            eyebrow: `BIOME BOSS · ${biome.name.toUpperCase()}`,
+            title: `${enemyDisplayName} Lv.${enemy.level}`,
+            subtitle: enemy.bossMaxShields ? `Protected by ${enemy.bossMaxShields} Boss Shield(s)` : undefined,
+            durationMs: 1900,
+          });
+        }
       } else {
         setLogText(`A wild ${enemyDisplayName} appeared! What will ${playerDisplayName} do?`);
       }
@@ -349,45 +400,84 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
             setLogText(ev.text);
             audio.playBlip();
             pushFloat(ev.side, ev.itemName.toUpperCase(), 'text-amber-300');
+            setAbilityRibbon({ side: ev.side, title: ev.itemName, detail: ev.text });
+            setTimeout(() => setAbilityRibbon(null), 1300);
             await wait(340);
             break;
 
           case 'TRANSFORM':
             audio.playEvolve();
             pushFloat(ev.side, ev.formName.toUpperCase(), 'text-fuchsia-300');
+            setCinematicBanner({
+              id: ++floatIdRef.current,
+              kind: 'transform',
+              eyebrow: 'TRANSFORMATION ACTIVATED',
+              title: ev.formName,
+              accentColor: ev.auraColor,
+              durationMs: 1500,
+            });
             await wait(520);
             break;
 
           case 'AWAKENED':
             audio.playLevelUp();
             pushFloat('player', `⚡ ${ev.passiveName.toUpperCase()}`, 'text-amber-300');
+            setAbilityRibbon({ side: 'player', title: `⚡ ${ev.passiveName}`, detail: ev.description });
+            setTimeout(() => setAbilityRibbon(null), 1600);
             await wait(500);
             break;
 
           case 'BOND_UNLOCKED':
             audio.playEvolve();
             pushFloat('player', '💠 BOND SURGE READY!', 'text-sky-300');
+            setAbilityRibbon({ side: 'player', title: '💠 Bond Surge Ready', detail: `${ev.name} reached max Bond!` });
+            setTimeout(() => setAbilityRibbon(null), 1600);
             await wait(500);
             break;
 
           case 'EXCEPTIONAL_REVEAL':
             audio.playSuperEffective();
             pushFloat('enemy', `${ev.label.toUpperCase()}!`, 'text-rose-300');
+            setCinematicBanner({
+              id: ++floatIdRef.current,
+              kind: 'exceptional',
+              eyebrow: 'EXCEPTIONAL INDIVIDUAL',
+              title: ev.label,
+              subtitle: 'Defeat or capture to claim rare traits & rewards!',
+              durationMs: 1700,
+            });
             await wait(480);
             break;
 
           case 'DAMAGE': {
-            if (ev.effectiveness >= 2 || ev.isCrit) {
+            if (ev.effectiveness >= 2 || ev.isCrit || ev.shieldBroken) {
               audio.playSuperEffective();
               haptics.superEffective();
-              setScreenShake(true);
-              setTimeout(() => setScreenShake(false), 260);
+              if (allowShake) {
+                setScreenShake(true);
+                setTimeout(() => setScreenShake(false), 260);
+              }
             } else if (ev.effectiveness < 1) {
               audio.playNotVeryEffective();
               haptics.hit();
             } else {
               audio.playHit();
               haptics.hit();
+            }
+
+            if (ev.shieldBroken) {
+              setSecondaryFx({ key: ++floatIdRef.current, kind: 'shield_break', side: ev.targetSide });
+              setTimeout(() => setSecondaryFx(null), 580);
+              setCinematicBanner({
+                id: ++floatIdRef.current,
+                kind: 'boss_phase',
+                eyebrow: 'BOSS SHIELD SHATTERED',
+                title:
+                  ev.remainingShields && ev.remainingShields > 0
+                    ? `${ev.remainingShields} Shield${ev.remainingShields === 1 ? '' : 's'} Remaining!`
+                    : 'All Shields Broken — Boss Vulnerable!',
+                durationMs: 1350,
+              });
             }
 
             if (ev.targetSide === 'enemy') {
@@ -416,6 +506,8 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
 
           case 'HEAL':
             audio.playHeal();
+            setSecondaryFx({ key: ++floatIdRef.current, kind: 'heal', side: ev.targetSide });
+            setTimeout(() => setSecondaryFx(null), 540);
             pushFloat(ev.targetSide, `+${ev.amount} HP`, 'text-emerald-300');
             await wait(320);
             break;
@@ -423,9 +515,13 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
           case 'STAT_STAGE':
             if (ev.delta > 0) {
               audio.playStatUp();
+              setSecondaryFx({ key: ++floatIdRef.current, kind: 'stat_up', side: ev.targetSide });
+              setTimeout(() => setSecondaryFx(null), 500);
               pushFloat(ev.targetSide, `▲ ${ev.stat.toUpperCase()} +${ev.delta}`, 'text-sky-300');
             } else {
               audio.playStatDown();
+              setSecondaryFx({ key: ++floatIdRef.current, kind: 'stat_down', side: ev.targetSide });
+              setTimeout(() => setSecondaryFx(null), 500);
               pushFloat(ev.targetSide, `▼ ${ev.stat.toUpperCase()} ${ev.delta}`, 'text-orange-300');
             }
             await wait(320);
@@ -433,6 +529,8 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
 
           case 'STATUS_APPLIED':
             audio.playStatus();
+            setSecondaryFx({ key: ++floatIdRef.current, kind: 'status', side: ev.targetSide });
+            setTimeout(() => setSecondaryFx(null), 480);
             pushFloat(ev.targetSide, ev.status.toUpperCase(), 'text-fuchsia-300');
             await wait(320);
             break;
@@ -561,8 +659,18 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
       ? 100
       : Math.max(0, Math.min(100, ((player.exp - prevLvExp) / Math.max(1, nextLvExp - prevLvExp)) * 100));
 
+  const hpBarGradient = (pct: number) =>
+    pct > 50
+      ? 'bg-gradient-to-r from-emerald-500 via-emerald-400 to-lime-300'
+      : pct > 22
+        ? 'bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-300'
+        : 'bg-gradient-to-r from-rose-600 via-rose-500 to-red-400';
+
   const hpBarColor = (pct: number) =>
     pct > 50 ? 'bg-emerald-400' : pct > 22 ? 'bg-amber-400' : 'bg-rose-500';
+  const playerLowHp = player.hp > 0 && playerHpPct <= 22;
+  const enemyPrimaryHex = TYPE_COLORS[enemyTypes[0]]?.hex ?? '#f43f5e';
+  const playerPrimaryHex = TYPE_COLORS[playerTypes[0]]?.hex ?? '#34d399';
 
   const allBallIds = [
     'poke_ball',
@@ -592,22 +700,28 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
 
   return (
     <div className="h-[100dvh] w-full flex flex-col bg-slate-950 safe-top safe-bottom safe-x overflow-hidden select-none">
-      {/* Compact Top Wave Header */}
-      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-slate-900/95 border-b border-slate-800 shrink-0 z-20">
+      {/* Sleek Frosted Top Wave Header */}
+      <div className="flex items-center justify-between gap-2 px-2.5 sm:px-3.5 py-1.5 bg-slate-950/92 backdrop-blur-md border-b border-amber-400/20 shadow-[0_4px_20px_rgba(2,6,23,0.75)] shrink-0 z-20">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="font-pixel text-[11px] sm:text-xs bg-amber-500 text-slate-950 px-2 py-0.5 rounded-sm shrink-0">
+          <span className="font-pixel text-[11px] sm:text-xs bg-gradient-to-b from-amber-300 to-amber-500 text-slate-950 px-2.5 py-1 rounded-md shadow-[0_2px_10px_rgba(251,191,36,0.35)] shrink-0">
             W{run.wave}
           </span>
           <div className="min-w-0">
-            <div className="font-pixel text-[11px] sm:text-xs text-white truncate">
-              {biome.name} <span className="text-slate-400">({run.biomeWave}/10)</span>
+            <div className="font-pixel text-[11px] sm:text-xs text-white truncate flex items-center gap-1.5">
+              <span className="truncate">{biome.name}</span>
+              <span className="text-[10px] text-amber-300/90 shrink-0">{run.biomeWave}/10</span>
             </div>
             <div className="text-[10px] text-slate-400 flex items-center gap-2">
               <span>Cap Lv.{run.levelCap}</span>
-              <span className="text-amber-300 font-mono">{run.gold}G</span>
+              <span className="text-amber-300 font-mono">
+                <RollingCounter value={run.gold} suffix="G" reducedMotion={reducedMotion} />
+              </span>
               {run.lureWavesRemaining > 0 && (
                 <span className="text-cyan-300">🧲{run.lureWavesRemaining}w</span>
               )}
+              <span className="hidden sm:inline-flex">
+                <SaveStatusPill savedAt={run.updatedAt} compact />
+              </span>
             </div>
           </div>
         </div>
@@ -616,14 +730,15 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
           {run.encounter.type === 'wild' && (
             <button
               type="button"
+              onMouseMove={handleSpotlightMove}
               onClick={() => {
                 audio.playBlip();
                 setAutoBattle((v) => !v);
               }}
-              className={`min-h-[38px] px-2 rounded border font-pixel text-[10px] ${
+              className={`spotlight-surface min-h-[38px] px-2.5 rounded-lg border font-pixel text-[10px] transition ${
                 autoBattle
-                  ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200 animate-pulse'
-                  : 'bg-slate-800 border-slate-700 text-slate-300'
+                  ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200 shadow-[0_0_12px_rgba(52,211,153,0.35)]'
+                  : 'bg-slate-900/90 hover:bg-slate-800 border-slate-700 text-slate-300'
               }`}
               title="Toggle Auto-Battle for trivial wild encounters (pauses on low HP / Boss)"
             >
@@ -631,40 +746,45 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
             </button>
           )}
           <button
+            onMouseMove={handleSpotlightMove}
             onClick={() => {
               audio.unlock();
               audio.playBlip();
               onToggleSpeed();
             }}
-            className={`min-h-[38px] px-2 rounded border font-pixel text-[10px] flex items-center gap-1 ${
+            className={`spotlight-surface min-h-[38px] px-2.5 rounded-lg border font-pixel text-[10px] flex items-center gap-1 transition ${
               meta.settings.battleSpeed === 4
-                ? 'bg-fuchsia-500/25 border-fuchsia-400 text-fuchsia-200'
-                : meta.settings.battleSpeed === 2
+                ? 'bg-fuchsia-500/25 border-fuchsia-400 text-fuchsia-200 shadow-[0_0_12px_rgba(232,121,249,0.3)]'
+                : meta.settings.battleSpeed >= 2
                   ? 'bg-amber-500/20 border-amber-400 text-amber-300'
-                  : 'bg-slate-800 border-slate-700 text-slate-300'
+                  : 'bg-slate-900/90 hover:bg-slate-800 border-slate-700 text-slate-300'
             }`}
-            title="Cycle Battle Speed (1x / 2x / 4x)"
+            title="Cycle Battle Speed (1x / 2x / 3x / 4x)"
           >
             <FastForward className="w-3.5 h-3.5" />
             {meta.settings.battleSpeed}x
           </button>
           <button
+            onMouseMove={handleSpotlightMove}
             onClick={() => {
               audio.unlock();
               onToggleMute();
             }}
-            className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded border bg-slate-800 border-slate-700 text-amber-300"
+            className="spotlight-surface min-w-[38px] min-h-[38px] flex items-center justify-center rounded-lg border bg-slate-900/90 hover:bg-slate-800 border-slate-700 text-amber-300 transition"
             title="Mute / Unmute"
+            aria-label={meta.settings.muted ? 'Unmute audio' : 'Mute audio'}
           >
             {meta.settings.muted ? <VolumeX className="w-4 h-4 text-slate-500" /> : <Volume2 className="w-4 h-4" />}
           </button>
           <button
+            onMouseMove={handleSpotlightMove}
             onClick={() => {
               audio.playBlip();
               setPauseOpen(true);
             }}
-            className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded border bg-slate-800 border-slate-700 text-slate-200"
-            title="Pause Menu"
+            className="spotlight-surface min-w-[38px] min-h-[38px] flex items-center justify-center rounded-lg border bg-slate-900/90 hover:bg-slate-800 border-slate-700 text-slate-200 transition"
+            title="Pause & Accessibility Menu"
+            aria-label="Open Pause and Accessibility Menu"
           >
             <Pause className="w-4 h-4" />
           </button>
@@ -679,13 +799,44 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
           transition={{ duration: 0.25 }}
           className="relative flex-1 min-h-[46%] lg:min-h-0 overflow-hidden flex flex-col justify-between p-2.5 sm:p-4"
         >
-          {/* Authentic GBA/DS Layered Biome Background */}
-          <BattleBackdrop biomeId={run.biomeId} />
+          {/* Authentic GBA/DS Layered Living Biome Background */}
+          <BattleBackdrop biomeId={run.biomeId} reducedMotion={reducedMotion} />
 
-          {/* Explicit 100%-Coverage Move Animation Layer */}
+          {/* Non-blocking Skippable Cinematic Encounter Banner */}
+          <CinematicOverlay
+            banner={cinematicBanner}
+            reducedMotion={reducedMotion}
+            onDismiss={() => setCinematicBanner(null)}
+          />
+
+          {/* Diegetic Ability / Held-Item Activation Ribbon */}
+          <AnimatePresence>
+            {abilityRibbon && (
+              <motion.div
+                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, x: abilityRibbon.side === 'player' ? -24 : 24 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: reducedMotion ? 0.05 : 0.2 }}
+                className={`absolute z-30 bottom-20 ${
+                  abilityRibbon.side === 'player' ? 'left-3' : 'right-3'
+                } max-w-[240px] rounded-lg border border-amber-400/80 bg-slate-950/92 px-2.5 py-1.5 shadow-xl pointer-events-none`}
+              >
+                <div className="font-pixel text-[9px] text-amber-300 uppercase truncate">
+                  {abilityRibbon.title}
+                </div>
+                <div className="text-[10px] text-slate-200 leading-tight line-clamp-2">
+                  {abilityRibbon.detail}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Explicit 100%-Coverage Move Animation & Secondary FX Layer */}
           <MoveAnimationLayer
             active={activeMoveAnim}
-            reducedMotion={Boolean(meta.settings.reducedMotion)}
+            secondaryFx={secondaryFx}
+            reducedMotion={reducedMotion}
+            screenFlash={allowFlash}
             speedMultiplier={meta.settings.battleSpeed}
           />
           {/* Trainer Party Pips (if trainer battle) */}
@@ -705,125 +856,166 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
             </div>
           )}
 
-          {/* ENEMY HUD PLATE (Top-Left, z-20 above sprites so HP is never obscured — HYP-143) */}
-          <div className="relative z-20 shrink-0 max-w-[275px] sm:max-w-[320px] w-[78%] sm:w-[72%]">
+          {/* ENEMY HUD PLATE (Top-Left, z-20 above sprites, luxury obsidian-glass card with portrait chip) */}
+          <motion.div
+            initial={reducedMotion ? false : { x: -18, opacity: 0 }}
+            animate={{ x: 0, opacity: 1 }}
+            transition={{ duration: 0.25 }}
+            className="relative z-20 shrink-0 max-w-[295px] sm:max-w-[345px] w-[82%] sm:w-[75%]"
+          >
             {run.playerMode === 'coop' && run.asymmetricRole && (
-              <div className="mb-1 inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-indigo-950/90 border border-indigo-400/70 text-[9px] font-pixel text-indigo-200">
+              <div className="mb-1 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-indigo-950/90 border border-indigo-400/70 text-[9px] font-pixel text-indigo-200 shadow">
                 <span>ROLE: {ASYMMETRIC_COOP_ROLES[run.asymmetricRole].name.toUpperCase()}</span>
-                <span className="text-slate-300 font-sans">
+                <span className="text-slate-300 font-sans hidden sm:inline">
                   ({ASYMMETRIC_COOP_ROLES[run.asymmetricRole].description})
                 </span>
               </div>
             )}
-            <div className="hud-plate-enemy bg-slate-950/92 border-l-4 border-y-2 border-r-2 border-rose-500/85 pl-2.5 pr-4 py-1.5 sm:py-2 shadow-lg">
-              <div className="flex items-center justify-between gap-1">
-                <div className="flex items-center gap-1 min-w-0">
-                  <span className="font-pixel text-xs sm:text-sm text-white truncate">{enemyDisplayName}</span>
-                  {enemyShinyStyle && (
-                    <span className={`font-pixel text-[10px] shrink-0 ${enemyShinyStyle.colorClass}`} title={enemyShinyStyle.label}>
-                      {enemyShinyStyle.stars}
-                    </span>
-                  )}
-                  {enemy.isBoss && (
-                    <span className="px-1 py-0.5 bg-rose-600 text-white font-pixel text-[8px] rounded-sm shrink-0">
-                      BOSS
-                    </span>
-                  )}
-                  {enemy.exceptionalTrait && (
-                    <span
-                      className="px-1 py-0.5 bg-amber-500 text-slate-950 font-pixel text-[8px] rounded-sm shrink-0"
-                      title={EXCEPTIONAL_TRAITS[enemy.exceptionalTrait].description}
-                    >
-                      {EXCEPTIONAL_TRAITS[enemy.exceptionalTrait].icon} {EXCEPTIONAL_TRAITS[enemy.exceptionalTrait].label}
-                    </span>
-                  )}
-                </div>
-                <div className="flex items-center gap-1 shrink-0">
-                  <span className="font-pixel text-[11px] text-amber-300">Lv.{enemy.level}</span>
-                  <button
-                    onClick={() => setInspectMon({ mon: enemy, label: enemy.isBoss ? 'Enemy Biome Boss' : 'Enemy Foe' })}
-                    className="p-1 text-slate-300 hover:text-amber-300"
-                    aria-label="Inspect foe"
-                  >
-                    <Info className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-
-              {/* Types + Form + Transform + Status */}
-              <div className="flex items-center gap-1 mt-0.5 flex-wrap">
-                {enemyTransformBadge && (
-                  <span className={`px-1 py-0.5 font-pixel text-[8px] rounded-sm border ${enemyTransformBadge.colorClass}`}>
-                    {enemyTransformBadge.label}
-                  </span>
-                )}
-                {enemyForm && (
-                  <span className={`px-1 py-0.5 font-pixel text-[8px] rounded-sm border ${enemyForm.badgeClass}`}>
-                    {enemyForm.badgeText}
-                  </span>
-                )}
-                {enemyTypes.map((t) => (
-                  <TypeBadge key={t} type={t} />
-                ))}
-                {enemy.status && (
-                  <span className="px-1.5 py-0.5 bg-fuchsia-600 text-white font-pixel text-[8px] rounded-sm">
-                    {enemy.status}
-                  </span>
-                )}
-              </div>
-
-              {/* Enemy HP Bar with Boss Multi-Segment Shield Dividers */}
-              <div className="relative mt-1.5 h-3 bg-slate-900 rounded-sm border border-slate-600 overflow-hidden">
-                <motion.div
-                  className={`h-full ${hpBarColor(enemyHpPct)}`}
-                  animate={{ width: `${enemyHpPct}%` }}
-                  transition={{ duration: 0.35 }}
+            <div
+              className="hud-card-enemy surface-grain px-3 py-2 flex items-center gap-2.5"
+              style={{
+                boxShadow: `inset 0 1px 0 rgba(255,255,255,0.14), 0 10px 26px -6px rgba(2,6,23,0.85), 0 0 24px -8px ${enemyPrimaryHex}66`,
+              }}
+            >
+              {/* Animated Portrait Chip (I74) */}
+              <button
+                type="button"
+                onClick={() => setInspectMon({ mon: enemy, label: enemy.isBoss ? 'Enemy Biome Boss' : 'Enemy Foe' })}
+                aria-label={`Inspect ${enemyDisplayName}`}
+                className={`relative w-10 h-10 sm:w-11 sm:h-11 rounded-xl border border-rose-400/50 bg-slate-950/80 flex items-center justify-center shrink-0 overflow-hidden transition-transform hover:scale-105 ${
+                  enemyHit && !reducedMotion ? 'ring-2 ring-amber-300 scale-95' : ''
+                }`}
+                style={{
+                  background: `radial-gradient(circle at 50% 45%, ${enemyPrimaryHex}44 0%, #090d1a 78%)`,
+                }}
+              >
+                <SpriteImage
+                  speciesId={enemy.speciesId}
+                  variant="icon"
+                  shiny={enemy.shiny}
+                  shinyTier={enemy.shinyTier}
+                  customFormId={enemy.customFormId}
+                  className="w-9 h-9 sm:w-10 sm:h-10"
                 />
-                {enemy.isBoss &&
-                  enemy.bossMaxShields &&
-                  Array.from({ length: enemy.bossMaxShields }).map((_, idx) => {
-                    const leftPct = ((idx + 1) / (enemy.bossMaxShields! + 1)) * 100;
-                    return (
-                      <div
-                        key={idx}
-                        className="absolute top-0 bottom-0 w-[2px] bg-slate-950/90"
-                        style={{ left: `${leftPct}%` }}
-                      />
-                    );
-                  })}
-              </div>
+              </button>
 
-              {/* Enemy Pixel-Font HP Readout + Visible Held Items (HYP-143 & HYP-163) */}
-              <div className="flex items-center justify-between gap-2 text-[10px] font-pixel text-slate-100 mt-1">
-                <div className="flex items-center gap-1 min-w-0 overflow-x-auto">
-                  <span className="text-slate-300 shrink-0">HP</span>
-                  {enemy.heldItems.slice(0, 4).map((h) => (
-                    <span
-                      key={h.itemId}
-                      title={`Foe holds ${getItem(h.itemId).name} x${h.count}: ${getItem(h.itemId).description}`}
-                      className="text-[10px] shrink-0"
-                    >
-                      {getItem(h.itemId).icon}
-                      {h.count > 1 ? h.count : ''}
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-1">
+                  <div className="flex items-center gap-1 min-w-0">
+                    <span className="font-pixel text-xs sm:text-sm text-white truncate drop-shadow-sm">
+                      {enemyDisplayName}
                     </span>
-                  ))}
+                    {enemyShinyStyle && (
+                      <span className={`font-pixel text-[10px] shrink-0 ${enemyShinyStyle.colorClass}`} title={enemyShinyStyle.label}>
+                        {enemyShinyStyle.stars}
+                      </span>
+                    )}
+                    {enemy.isBoss && (
+                      <span className="px-1.5 py-0.5 bg-gradient-to-r from-rose-600 to-orange-500 text-white font-pixel text-[8px] rounded shrink-0 shadow">
+                        BOSS
+                      </span>
+                    )}
+                    {enemy.exceptionalTrait && (
+                      <span
+                        className="px-1 py-0.5 bg-amber-400 text-slate-950 font-pixel text-[8px] rounded shrink-0"
+                        title={EXCEPTIONAL_TRAITS[enemy.exceptionalTrait].description}
+                      >
+                        {EXCEPTIONAL_TRAITS[enemy.exceptionalTrait].icon} {EXCEPTIONAL_TRAITS[enemy.exceptionalTrait].label}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <span className="font-pixel text-[10px] sm:text-[11px] text-amber-300 bg-slate-950/75 px-1.5 py-0.5 rounded border border-amber-400/30">
+                      Lv.{enemy.level}
+                    </span>
+                  </div>
                 </div>
-                <span className="shrink-0 tabular-nums">{enemy.hp}/{enemy.maxHp}</span>
-              </div>
 
-              {/* Boss Shield Pips */}
-              {enemy.isBoss && enemy.bossMaxShields ? (
-                <div className="flex items-center gap-1 mt-1 text-[9px] font-pixel text-rose-300">
-                  <Shield className="w-3 h-3" />
-                  <span>
-                    {(enemy.bossShields ?? 0) > 0
-                      ? `${enemy.bossShields} Shield${enemy.bossShields === 1 ? '' : 's'} Active`
-                      : 'Shields Broken — Catchable!'}
+                {/* Types + Form + Transform + Status */}
+                <div className="flex items-center gap-1 mt-1 flex-wrap">
+                  {enemyTransformBadge && (
+                    <span className={`px-1 py-0.5 font-pixel text-[8px] rounded border ${enemyTransformBadge.colorClass}`}>
+                      {enemyTransformBadge.label}
+                    </span>
+                  )}
+                  {enemyForm && (
+                    <span className={`px-1 py-0.5 font-pixel text-[8px] rounded border ${enemyForm.badgeClass}`}>
+                      {enemyForm.badgeText}
+                    </span>
+                  )}
+                  {enemyTypes.map((t) => (
+                    <TypeBadge key={t} type={t} />
+                  ))}
+                  {enemy.status && (
+                    <span className="px-1.5 py-0.5 bg-fuchsia-600 text-white font-pixel text-[8px] rounded">
+                      {enemy.status}
+                    </span>
+                  )}
+                </div>
+
+                {/* Enemy Glossy HP Bar with Delayed Damage Trail & Boss Shield Dividers */}
+                <div className="hp-track relative mt-1.5 h-3 rounded-full border border-slate-700/90 overflow-hidden">
+                  {!reducedMotion && (
+                    <motion.div
+                      className="absolute inset-y-0 left-0 bg-amber-200/80 rounded-full"
+                      animate={{ width: `${enemyHpPct}%` }}
+                      transition={{ duration: 0.72, ease: 'easeOut' }}
+                    />
+                  )}
+                  <motion.div
+                    className={`hp-fill-sheen relative h-full rounded-full ${hpBarGradient(enemyHpPct)}`}
+                    animate={{ width: `${enemyHpPct}%` }}
+                    transition={{ duration: reducedMotion ? 0.05 : 0.28 }}
+                  />
+                  {enemy.isBoss &&
+                    enemy.bossMaxShields &&
+                    Array.from({ length: enemy.bossMaxShields }).map((_, idx) => {
+                      const leftPct = ((idx + 1) / (enemy.bossMaxShields! + 1)) * 100;
+                      return (
+                        <div
+                          key={idx}
+                          className="absolute top-0 bottom-0 w-[2px] bg-slate-950/95"
+                          style={{ left: `${leftPct}%` }}
+                        />
+                      );
+                    })}
+                </div>
+
+                {/* Enemy HP Readout + Visible Held Items */}
+                <div className="flex items-center justify-between gap-2 text-[10px] font-pixel text-slate-200 mt-1">
+                  <div className="flex items-center gap-1 min-w-0 overflow-x-auto">
+                    <span className="text-slate-300 shrink-0 text-[9px]">HP</span>
+                    {enemy.heldItems.slice(0, 4).map((h) => (
+                      <span
+                        key={h.itemId}
+                        title={`Foe holds ${getItem(h.itemId).name} x${h.count}: ${getItem(h.itemId).description}`}
+                        className="text-[10px] shrink-0"
+                      >
+                        {getItem(h.itemId).icon}
+                        {h.count > 1 ? h.count : ''}
+                      </span>
+                    ))}
+                  </div>
+                  <span className="shrink-0 tabular-nums text-white">
+                    <RollingCounter value={enemy.hp} reducedMotion={reducedMotion} />
+                    <span className="text-slate-300">/{enemy.maxHp}</span>
                   </span>
                 </div>
-              ) : null}
+
+                {/* Boss Shield Pips */}
+                {enemy.isBoss && enemy.bossMaxShields ? (
+                  <div className="flex items-center gap-1 mt-1 text-[9px] font-pixel text-rose-300">
+                    <Shield className="w-3 h-3" />
+                    <span>
+                      {(enemy.bossShields ?? 0) > 0
+                        ? `${enemy.bossShields} Shield${enemy.bossShields === 1 ? '' : 's'} Active`
+                        : 'Shields Broken — Catchable!'}
+                    </span>
+                  </div>
+                ) : null}
+              </div>
             </div>
-          </div>
+          </motion.div>
 
           {/* SPRITE ARENA (Middle, strictly bounded between HUD plates) */}
           <div className="relative flex-1 min-h-0 flex items-center justify-between px-3 sm:px-10 py-1">
@@ -985,100 +1177,154 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
             </div>
           </div>
 
-          {/* PLAYER HUD PLATE (Bottom-Right, z-20 above sprites so HP is never obscured — HYP-143) */}
-          <div className="relative z-20 shrink-0 self-end max-w-[290px] sm:max-w-[335px] w-[82%] sm:w-[78%]">
-            <div className="hud-plate-player bg-slate-950/94 border-r-4 border-y-2 border-l-2 border-emerald-400/85 pl-4 pr-2.5 py-1.5 sm:py-2 shadow-lg">
-              <div className="flex items-center justify-between gap-1">
-                <div className="flex items-center gap-1 min-w-0">
-                  <span className="font-pixel text-xs sm:text-sm text-white truncate">{playerDisplayName}</span>
-                  {playerShinyStyle && (
-                    <span className={`font-pixel text-[10px] shrink-0 ${playerShinyStyle.colorClass}`} title={playerShinyStyle.label}>
-                      {playerShinyStyle.stars}
+          {/* PLAYER HUD PLATE (Bottom-Right, z-20 above sprites, luxury obsidian-glass card + portrait chip) */}
+          <motion.div
+            initial={reducedMotion ? false : { x: 18, opacity: 0 }}
+            animate={{ x: 0, opacity: 1 }}
+            transition={{ duration: 0.25 }}
+            className="relative z-20 shrink-0 self-end max-w-[305px] sm:max-w-[355px] w-[84%] sm:w-[78%]"
+          >
+            <div
+              className={`hud-card-player surface-grain px-3 py-2 flex items-center gap-2.5 ${
+                playerLowHp ? 'hud-low-hp' : ''
+              }`}
+              style={
+                !playerLowHp
+                  ? {
+                      boxShadow: `inset 0 1px 0 rgba(255,255,255,0.16), 0 10px 26px -6px rgba(2,6,23,0.85), 0 0 24px -8px ${playerPrimaryHex}66`,
+                    }
+                  : undefined
+              }
+            >
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-1">
+                  <div className="flex items-center gap-1 min-w-0">
+                    <span className="font-pixel text-xs sm:text-sm text-white truncate drop-shadow-sm">
+                      {playerDisplayName}
                     </span>
-                  )}
+                    {playerShinyStyle && (
+                      <span className={`font-pixel text-[10px] shrink-0 ${playerShinyStyle.colorClass}`} title={playerShinyStyle.label}>
+                        {playerShinyStyle.stars}
+                      </span>
+                    )}
+                  </div>
+                  <span className="font-pixel text-[10px] sm:text-[11px] text-emerald-300 bg-slate-950/75 px-1.5 py-0.5 rounded border border-emerald-400/30 shrink-0">
+                    Lv.{player.level}
+                  </span>
                 </div>
-                <div className="flex items-center gap-1 shrink-0">
-                  <span className="font-pixel text-[11px] text-emerald-300">Lv.{player.level}</span>
-                  <button
-                    onClick={() => setInspectMon({ mon: player, label: 'Your Active Pokémon' })}
-                    className="p-1 text-slate-300 hover:text-amber-300"
-                    aria-label="Inspect your Pokémon"
-                  >
-                    <Info className="w-3.5 h-3.5" />
-                  </button>
+
+                {/* Player Badges & Active Types */}
+                {(playerTransformBadge || playerForm || player.status) && (
+                  <div className="flex items-center gap-1 mt-1 flex-wrap">
+                    {playerTransformBadge && (
+                      <span className={`px-1 py-0.5 font-pixel text-[8px] rounded border shrink-0 ${playerTransformBadge.colorClass}`}>
+                        {playerTransformBadge.label}
+                      </span>
+                    )}
+                    {playerForm && (
+                      <span className={`px-1 py-0.5 font-pixel text-[8px] rounded border shrink-0 ${playerForm.badgeClass}`}>
+                        {playerForm.badgeText}
+                      </span>
+                    )}
+                    {player.activeTransform &&
+                      playerTypes.map((t) => <TypeBadge key={t} type={t} />)}
+                    {player.status && (
+                      <span className="px-1.5 py-0.5 bg-fuchsia-600 text-white font-pixel text-[8px] rounded shrink-0">
+                        {player.status}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {/* Player Glossy HP Bar with Delayed Damage Trail */}
+                <div className="hp-track relative mt-1.5 h-3 rounded-full border border-slate-700/90 overflow-hidden">
+                  {!reducedMotion && (
+                    <motion.div
+                      className="absolute inset-y-0 left-0 bg-amber-200/80 rounded-full"
+                      animate={{ width: `${playerHpPct}%` }}
+                      transition={{ duration: 0.72, ease: 'easeOut' }}
+                    />
+                  )}
+                  <motion.div
+                    className={`hp-fill-sheen relative h-full rounded-full ${hpBarGradient(playerHpPct)}`}
+                    animate={{ width: `${playerHpPct}%` }}
+                    transition={{ duration: reducedMotion ? 0.05 : 0.28 }}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between text-[10px] font-pixel text-slate-200 mt-1">
+                  <div className="flex items-center gap-1 overflow-x-auto">
+                    {player.heldItems.slice(0, 5).map((h) => (
+                      <span key={h.itemId} title={`${getItem(h.itemId).name} x${h.count}`} className="text-[10px]">
+                        {getItem(h.itemId).icon}
+                        {h.count > 1 ? h.count : ''}
+                      </span>
+                    ))}
+                  </div>
+                  <span className="tabular-nums text-white">
+                    <RollingCounter value={player.hp} reducedMotion={reducedMotion} />
+                    <span className="text-slate-400">/{player.maxHp} HP</span>
+                  </span>
+                </div>
+
+                {/* Luminous XP Bar */}
+                <div className="mt-1.5 h-1.5 bg-slate-950/90 rounded-full overflow-hidden border border-slate-800">
+                  <motion.div
+                    className="h-full bg-gradient-to-r from-sky-500 via-cyan-300 to-indigo-300 rounded-full"
+                    animate={{ width: `${expPct}%` }}
+                    transition={{ duration: reducedMotion ? 0.05 : 0.45 }}
+                  />
                 </div>
               </div>
 
-              {/* Player Badges & Active Types (reflects Mega/Tera/G-Max/Primal/Custom Form/Status) */}
-              {(playerTransformBadge || playerForm || player.status) && (
-                <div className="flex items-center gap-1 mt-0.5 flex-wrap">
-                  {playerTransformBadge && (
-                    <span className={`px-1 py-0.5 font-pixel text-[8px] rounded-sm border shrink-0 ${playerTransformBadge.colorClass}`}>
-                      {playerTransformBadge.label}
-                    </span>
-                  )}
-                  {playerForm && (
-                    <span className={`px-1 py-0.5 font-pixel text-[8px] rounded-sm border shrink-0 ${playerForm.badgeClass}`}>
-                      {playerForm.badgeText}
-                    </span>
-                  )}
-                  {player.activeTransform &&
-                    playerTypes.map((t) => <TypeBadge key={t} type={t} />)}
-                  {player.status && (
-                    <span className="px-1.5 py-0.5 bg-fuchsia-600 text-white font-pixel text-[8px] rounded-sm shrink-0">
-                      {player.status}
-                    </span>
-                  )}
-                </div>
-              )}
-
-              {/* Player HP Bar */}
-              <div className="mt-1 h-3 bg-slate-900 rounded-sm border border-slate-600 overflow-hidden">
-                <motion.div
-                  className={`h-full ${hpBarColor(playerHpPct)}`}
-                  animate={{ width: `${playerHpPct}%` }}
-                  transition={{ duration: 0.35 }}
+              {/* Animated Player Portrait Chip (I74) */}
+              <button
+                type="button"
+                onClick={() => setInspectMon({ mon: player, label: 'Your Active Pokémon' })}
+                aria-label={`Inspect ${playerDisplayName}`}
+                className={`relative w-10 h-10 sm:w-11 sm:h-11 rounded-xl border border-emerald-400/50 bg-slate-950/80 flex items-center justify-center shrink-0 overflow-hidden transition-transform hover:scale-105 ${
+                  playerHit && !reducedMotion ? 'ring-2 ring-rose-400 scale-95' : ''
+                }`}
+                style={{
+                  background: `radial-gradient(circle at 50% 45%, ${playerPrimaryHex}44 0%, #090d1a 78%)`,
+                }}
+              >
+                <SpriteImage
+                  speciesId={player.speciesId}
+                  variant="icon"
+                  shiny={player.shiny}
+                  shinyTier={player.shinyTier}
+                  customFormId={player.customFormId}
+                  className="w-9 h-9 sm:w-10 sm:h-10"
                 />
-              </div>
-
-              <div className="flex items-center justify-between text-[10px] font-pixel text-slate-200 mt-1">
-                <div className="flex items-center gap-1 overflow-x-auto">
-                  {player.heldItems.slice(0, 5).map((h) => (
-                    <span key={h.itemId} title={`${getItem(h.itemId).name} x${h.count}`} className="text-[10px]">
-                      {getItem(h.itemId).icon}
-                      {h.count > 1 ? h.count : ''}
-                    </span>
-                  ))}
-                </div>
-                <span>
-                  {player.hp}/{player.maxHp} HP
-                </span>
-              </div>
-
-              {/* XP Bar */}
-              <div className="mt-1 h-1.5 bg-slate-900 rounded-full overflow-hidden">
-                <motion.div
-                  className="h-full bg-sky-400"
-                  animate={{ width: `${expPct}%` }}
-                  transition={{ duration: 0.4 }}
-                />
-              </div>
+              </button>
             </div>
-          </div>
+          </motion.div>
         </motion.div>
 
         {/* === BATTLE CONTROL DECK (Bottom Half on Portrait, Right Panel on Desktop) === */}
-        <div className="lg:w-[420px] xl:w-[460px] bg-slate-900 border-t-2 lg:border-t-0 lg:border-l-2 border-slate-700 flex flex-col shrink-0">
-          {/* Battle Log Dialogue Box */}
-          <div className="px-3 py-2 bg-slate-950 border-b border-slate-800 min-h-[46px] flex items-center justify-between gap-2">
-            <p className="font-pixel text-[11px] sm:text-xs text-slate-100 leading-snug">{logText}</p>
+        <div className="lg:w-[420px] xl:w-[460px] bg-gradient-to-b from-[#0f1426] via-[#0b0f1e] to-[#080b16] border-t-2 lg:border-t-0 lg:border-l-2 border-[#e8b95b]/35 flex flex-col shrink-0 shadow-[0_-10px_34px_rgba(2,6,23,0.85)]">
+          {/* Sleek RPG Dialogue Box with Masked Reveal */}
+          <div className="px-3.5 py-2.5 bg-[#080b16]/95 border-b border-[#e8b95b]/20 min-h-[52px] flex items-center justify-between gap-2 relative overflow-hidden">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-amber-400 font-pixel text-xs shrink-0" aria-hidden="true">▸</span>
+              <motion.p
+                key={logText}
+                initial={reducedMotion ? false : { opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.16 }}
+                className="font-pixel text-[11px] sm:text-xs text-slate-100 leading-snug"
+              >
+                {logText}
+              </motion.p>
+            </div>
             {isAnimating && (
-              <span className="text-[10px] font-pixel text-amber-400 animate-pulse shrink-0">...</span>
+              <span className="text-[10px] font-pixel text-amber-400 animate-pulse shrink-0">•••</span>
             )}
           </div>
 
-          {/* Action Tabs (Fight / Ball / Pokémon / Run) */}
-          <div className="grid grid-cols-4 gap-1 p-1.5 bg-slate-900 border-b border-slate-800 shrink-0">
+          {/* Sliding Spring Action Tabs (Fight / Ball / Party / Run) */}
+          <div className="grid grid-cols-4 gap-1 p-1.5 bg-slate-950/75 border-b border-slate-800/90 shrink-0" role="tablist">
             {[
               { id: 'fight' as const, label: 'Fight', icon: Swords, color: 'text-rose-400' },
               { id: 'ball' as const, label: 'Ball', icon: CircleDot, color: 'text-amber-400' },
@@ -1087,21 +1333,33 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
             ].map((t) => {
               const Icon = t.icon;
               const disabled = requiresForcedSwitch && t.id !== 'party';
+              const active = tab === t.id;
               return (
                 <button
                   key={t.id}
+                  role="tab"
+                  aria-selected={active}
                   disabled={disabled || isAnimating}
                   onClick={() => {
                     audio.unlock();
                     audio.playBlip();
                     setTab(t.id);
                   }}
-                  className={`min-h-[44px] flex items-center justify-center gap-1.5 rounded font-pixel text-[11px] border-2 transition ${
-                    tab === t.id
-                      ? 'bg-slate-800 border-amber-400 text-white'
-                      : 'bg-slate-950/70 border-slate-800 text-slate-400 hover:text-slate-200 disabled:opacity-35'
+                  className={`relative min-h-[44px] flex items-center justify-center gap-1.5 rounded-lg font-pixel text-[11px] transition-colors z-10 disabled:opacity-35 ${
+                    active ? 'text-white' : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
+                  {active && (
+                    <motion.span
+                      layoutId="battle-deck-tabs"
+                      transition={
+                        reducedMotion
+                          ? { duration: 0.01 }
+                          : { type: 'spring', stiffness: 460, damping: 32 }
+                      }
+                      className="absolute inset-0 rounded-lg bg-gradient-to-b from-slate-800 to-slate-900 border-2 border-amber-400/90 shadow-[0_0_14px_rgba(251,191,36,0.22)] -z-10"
+                    />
+                  )}
                   <Icon className={`w-4 h-4 ${t.color}`} />
                   <span>{t.label}</span>
                 </button>
@@ -1147,53 +1405,89 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                   const isSelected = idx === selectedMoveIdx;
 
                   return (
-                    <div
+                    <motion.div
                       key={slot.moveId}
-                      className={`relative rounded-lg border-2 overflow-hidden transition ${
-                        isSelected ? 'ring-2 ring-amber-300 border-white' : tc.border
-                      } bg-slate-950/90`}
+                      whileHover={reducedMotion || isAnimating ? undefined : { y: -2 }}
+                      whileTap={reducedMotion || isAnimating ? undefined : { scale: 0.98 }}
+                      transition={{ type: 'spring', stiffness: 480, damping: 28 }}
+                      className={`relative rounded-xl border-2 overflow-hidden transition ${
+                        isSelected
+                          ? 'ring-2 ring-amber-300/90 border-white shadow-[0_6px_18px_rgba(251,191,36,0.22)]'
+                          : `${tc.border} shadow-md`
+                      }`}
+                      style={{
+                        background: `linear-gradient(145deg, ${tc.hex}24 0%, rgba(11, 17, 32, 0.96) 62%)`,
+                      }}
                     >
+                      {/* Left elemental glow rail */}
+                      <span
+                        aria-hidden="true"
+                        className="absolute inset-y-0 left-0 w-1.5"
+                        style={{ backgroundColor: tc.hex }}
+                      />
                       <button
                         disabled={isAnimating || slot.pp <= 0 || requiresForcedSwitch}
+                        onMouseMove={handleSpotlightMove}
                         onMouseEnter={() => setSelectedMoveIdx(idx)}
                         onClick={() => {
                           audio.unlock();
                           audio.playConfirm();
                           onAction({ type: 'MOVE', moveIndex: idx });
                         }}
-                        className="pixel-btn w-full h-full p-2.5 pr-8 text-left flex flex-col justify-between gap-1 hover:bg-slate-800/80 disabled:opacity-40"
+                        className="spotlight-surface btn-sheen w-full h-full p-2.5 pl-3.5 pr-9 text-left flex flex-col justify-between gap-1.5 disabled:opacity-40"
                       >
-                        <div className="font-pixel text-xs text-white leading-tight truncate flex items-center justify-between gap-1">
-                          <span className="truncate">{def.name}</span>
-                          {dmgPreview && dmgPreview.max > 0 && (
-                            <span
-                              className="text-[9px] font-mono text-amber-300 shrink-0"
-                              title={`Estimated damage (${BIOME_MODIFIERS[run.biomeId]?.name ?? ''})`}
-                            >
-                              ~{dmgPreview.min}-{dmgPreview.max}
-                            </span>
-                          )}
+                        <div className="font-pixel text-xs text-white leading-tight truncate drop-shadow-sm">
+                          {def.name}
                         </div>
                         <div className="flex items-center justify-between gap-1 flex-wrap">
-                          <TypeBadge type={def.type} />
-                          <span className="font-mono text-[10px] text-slate-300">
+                          <div className="flex items-center gap-1">
+                            <TypeBadge type={def.type} />
+                            <span
+                              className="px-1 py-0.5 rounded bg-slate-950/80 border border-slate-700/80 font-pixel text-[8px] text-slate-300"
+                              title={`Category: ${def.category}`}
+                            >
+                              {def.category === 'physical' ? '⚔ PHY' : def.category === 'special' ? '✦ SPC' : '◈ STA'}
+                            </span>
+                          </div>
+                          <span className="font-mono text-[10px] text-slate-300 tabular-nums">
                             {slot.pp}/{slot.maxPp}
                           </span>
                         </div>
-                        {effBadge ? (
-                          <span
-                            className={`inline-block self-start px-1.5 py-0.5 rounded-sm border font-pixel text-[8px] leading-none ${effBadge.colorClass}`}
-                          >
-                            {effBadge.shortLabel}
-                          </span>
-                        ) : (
-                          <span className="text-[9px] text-slate-400 uppercase font-pixel">
-                            {def.category === 'status' ? 'STATUS' : `PWR ${def.power}`}
-                          </span>
-                        )}
+                        <div className="flex items-center justify-between gap-1.5">
+                          <div className="flex items-center gap-1 min-w-0 flex-wrap">
+                            {effBadge ? (
+                              <span
+                                className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border font-pixel text-[8px] leading-none ${effBadge.colorClass}`}
+                              >
+                                <span aria-hidden="true">
+                                  {eff !== null && eff >= 2 ? '▲' : eff === 0 ? '✕' : eff !== null && eff < 1 ? '▼' : '•'}
+                                </span>
+                                <span>{effBadge.shortLabel}</span>
+                              </span>
+                            ) : (
+                              <span className="text-[9px] text-slate-400 uppercase font-pixel">
+                                {def.category === 'status' ? 'STATUS' : `PWR ${def.power}`}
+                              </span>
+                            )}
+                            {dmgPreview && dmgPreview.max > 0 && (
+                              <span
+                                className="text-[9px] font-mono text-amber-300 bg-slate-950/75 px-1 py-0.5 rounded border border-amber-400/25 shrink-0"
+                                title={`Estimated damage (${BIOME_MODIFIERS[run.biomeId]?.name ?? ''})`}
+                              >
+                                ~{dmgPreview.min}-{dmgPreview.max}
+                              </span>
+                            )}
+                          </div>
+                          <div className="w-10 h-1.5 bg-slate-950 rounded-full overflow-hidden border border-slate-800 shrink-0" aria-hidden="true">
+                            <div
+                              className={`h-full ${slot.pp / Math.max(1, slot.maxPp) > 0.35 ? 'bg-sky-400' : 'bg-rose-400'}`}
+                              style={{ width: `${Math.round((slot.pp / Math.max(1, slot.maxPp)) * 100)}%` }}
+                            />
+                          </div>
+                        </div>
                       </button>
 
-                      {/* Touch-friendly (i) Inspect Button — zero hover-only traps */}
+                      {/* Touch-friendly (i) Inspect Button — cleanly separated from text */}
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
@@ -1201,11 +1495,11 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                           setInspectMove({ move: def, pp: slot.pp, maxPp: slot.maxPp });
                         }}
                         aria-label={`Inspect ${def.name}`}
-                        className="absolute top-1 right-1 w-7 h-7 flex items-center justify-center rounded bg-slate-800/90 hover:bg-slate-700 text-slate-300 hover:text-amber-300"
+                        className="absolute top-1.5 right-1.5 w-7 h-7 flex items-center justify-center rounded-lg bg-slate-900/90 hover:bg-slate-700 border border-slate-700/80 text-slate-300 hover:text-amber-300 transition"
                       >
                         <Info className="w-3.5 h-3.5" />
                       </button>
-                    </div>
+                    </motion.div>
                   );
                 })}
                 </div>
@@ -1235,25 +1529,28 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                       const b = getItem(bId);
                       const count = run.bag[bId] ?? 0;
                       return (
-                        <button
+                        <motion.button
                           key={bId}
+                          whileHover={reducedMotion || isAnimating ? undefined : { y: -2 }}
+                          whileTap={reducedMotion || isAnimating ? undefined : { scale: 0.98 }}
                           disabled={isAnimating || run.encounter.type === 'trainer'}
+                          onMouseMove={handleSpotlightMove}
                           onClick={() => {
                             audio.unlock();
                             audio.playConfirm();
                             onAction({ type: 'BALL', ballId: bId });
                           }}
                           title={b.description}
-                          className="pixel-btn bg-slate-950 hover:bg-slate-800 disabled:opacity-40 border-2 border-slate-700 hover:border-amber-400 rounded-lg p-2 flex items-center justify-between gap-2"
+                          className="spotlight-surface btn-sheen bg-gradient-to-br from-[#141a30] to-[#0b0f1e] hover:border-[#e8b95b]/80 disabled:opacity-40 border border-[#e8b95b]/25 rounded-xl p-2.5 flex items-center justify-between gap-2 shadow-md transition"
                         >
                           <div className="flex items-center gap-2 min-w-0">
                             {b.spriteUrl ? (
-                              <img src={b.spriteUrl} alt={b.name} className="w-8 h-8 pixelated shrink-0" />
+                              <img src={b.spriteUrl} alt={b.name} className="w-8 h-8 pixelated shrink-0 drop-shadow" />
                             ) : (
                               <span className="text-2xl">{b.icon}</span>
                             )}
                             <div className="text-left min-w-0">
-                              <div className="font-pixel text-[11px] text-white truncate">{b.name}</div>
+                              <div className="font-pixel text-[11px] text-[#faf4e8] truncate">{b.name}</div>
                               <div className="text-[9px] text-slate-400 truncate">
                                 {b.id === 'quick_ball'
                                   ? '4x Turn 1'
@@ -1269,8 +1566,10 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                               </div>
                             </div>
                           </div>
-                          <span className="font-pixel text-xs text-amber-300 shrink-0">x{count}</span>
-                        </button>
+                          <span className="font-pixel text-xs text-[#f7d88b] bg-slate-950/70 px-1.5 py-0.5 rounded border border-[#e8b95b]/30 shrink-0">
+                            x{count}
+                          </span>
+                        </motion.button>
                       );
                     })}
                   </div>
@@ -1286,27 +1585,29 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                   const isActive = idx === run.activePartyIndex;
                   const hpPct = Math.round((mon.hp / Math.max(1, mon.maxHp)) * 100);
                   return (
-                    <div
+                    <motion.div
                       key={mon.uid}
-                      className={`relative rounded-lg border-2 p-2 ${
+                      whileHover={reducedMotion || isAnimating || isActive || mon.hp <= 0 ? undefined : { y: -2 }}
+                      className={`relative rounded-xl border p-2.5 transition shadow-md ${
                         isActive
-                          ? 'bg-emerald-950/50 border-emerald-400'
+                          ? 'bg-gradient-to-br from-emerald-950/75 to-[#0b1322] border-emerald-400/80 shadow-[0_0_16px_rgba(52,211,153,0.2)]'
                           : mon.hp <= 0
-                            ? 'bg-slate-950/60 border-rose-900 opacity-55'
-                            : 'bg-slate-950/90 border-slate-700 hover:border-amber-400'
+                            ? 'bg-slate-950/60 border-rose-900/70 opacity-55'
+                            : 'bg-gradient-to-br from-[#141a30] to-[#0b0f1e] border-[#e8b95b]/25 hover:border-[#e8b95b]/75'
                       }`}
                     >
                       <button
                         disabled={isAnimating || isActive || mon.hp <= 0}
+                        onMouseMove={handleSpotlightMove}
                         onClick={() => {
                           audio.unlock();
                           audio.playConfirm();
                           onAction({ type: 'SWITCH', partyIndex: idx });
                           setTab('fight');
                         }}
-                        className="w-full text-left pr-6"
+                        className="spotlight-surface w-full text-left pr-6"
                       >
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-2">
                           <SpriteImage
                             speciesId={mon.speciesId}
                             variant="icon"
@@ -1317,28 +1618,28 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                             className="w-8 h-8 shrink-0"
                           />
                           <div className="min-w-0">
-                            <div className="font-pixel text-[11px] text-white truncate">{sp.name}</div>
+                            <div className="font-pixel text-[11px] text-[#faf4e8] truncate">{sp.name}</div>
                             <div className="text-[10px] text-slate-400">
                               Lv.{mon.level} {isActive ? '· ACTIVE' : ''}
                             </div>
                           </div>
                         </div>
-                        <div className="mt-1.5 h-1.5 bg-slate-900 rounded-full overflow-hidden">
-                          <div className={`h-full ${hpBarColor(hpPct)}`} style={{ width: `${hpPct}%` }} />
+                        <div className="hp-track mt-1.5 h-2 rounded-full overflow-hidden border border-slate-800">
+                          <div className={`hp-fill-sheen h-full rounded-full ${hpBarGradient(hpPct)}`} style={{ width: `${hpPct}%` }} />
                         </div>
-                        <div className="flex justify-between text-[9px] font-pixel text-slate-300 mt-0.5">
-                          <span>{mon.hp}/{mon.maxHp}</span>
+                        <div className="flex justify-between text-[9px] font-pixel text-slate-300 mt-1">
+                          <span className="tabular-nums">{mon.hp}/{mon.maxHp}</span>
                           {mon.status && <span className="text-fuchsia-300 font-pixel">{mon.status}</span>}
                         </div>
                       </button>
                       <button
                         onClick={() => setInspectMon({ mon, label: 'Party Member' })}
-                        className="absolute top-1.5 right-1.5 w-6 h-6 flex items-center justify-center rounded bg-slate-800 text-slate-300 hover:text-amber-300"
+                        className="absolute top-1.5 right-1.5 w-6 h-6 flex items-center justify-center rounded-lg bg-slate-900/90 border border-slate-700/80 text-slate-300 hover:text-[#f7d88b]"
                         aria-label={`Inspect ${sp.name}`}
                       >
                         <Info className="w-3.5 h-3.5" />
                       </button>
-                    </div>
+                    </motion.div>
                   );
                 })}
               </div>
@@ -1376,28 +1677,81 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
         </div>
       </div>
 
-      {/* Pause Overlay */}
+      {/* Pause & Accessibility Settings Overlay */}
       {pauseOpen && (
         <div
           className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Pause and Accessibility Settings"
           onClick={() => setPauseOpen(false)}
         >
           <div
-            className="w-full max-w-sm bg-slate-900 pixel-panel rounded-lg p-4 space-y-2.5"
+            className="w-full max-w-sm rpg-window rounded-2xl p-4 space-y-3"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-slate-700 pb-2">
-              <h2 className="font-pixel text-sm text-white">PAUSED</h2>
+              <div className="flex items-center gap-2">
+                <h2 className="font-pixel text-sm text-white">PAUSED</h2>
+                <SaveStatusPill savedAt={run.updatedAt} compact />
+              </div>
               <button
                 onClick={() => setPauseOpen(false)}
-                className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded bg-slate-800 text-slate-300"
+                className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded bg-slate-800 hover:bg-slate-700 text-slate-300"
+                aria-label="Resume battle"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
             <p className="text-xs text-slate-400">
-              Your run is auto-saved after every turn & wave.
+              Your run is auto-saved locally after every turn &amp; wave.
             </p>
+
+            {/* Atlas Accessibility & Motion Controls with Squash Switches */}
+            {onUpdateSettings && (
+              <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-2.5 space-y-1.5">
+                <div className="font-pixel text-[10px] text-amber-300 uppercase px-1">
+                  Display, Motion &amp; Accessibility
+                </div>
+                <SquashSwitch
+                  checked={Boolean(meta.settings.reducedMotion)}
+                  onToggle={() => onUpdateSettings({ reducedMotion: !meta.settings.reducedMotion })}
+                  label="Reduced Motion"
+                  description="Minimise animations & ambient motion"
+                  accent="emerald"
+                  reducedMotion={reducedMotion}
+                />
+                <SquashSwitch
+                  checked={meta.settings.screenShake !== false}
+                  onToggle={() => onUpdateSettings({ screenShake: meta.settings.screenShake === false })}
+                  label="Screen Shake"
+                  description="Impact shake on crits & heavy hits"
+                  accent="indigo"
+                  reducedMotion={reducedMotion}
+                />
+                <SquashSwitch
+                  checked={meta.settings.screenFlash !== false}
+                  onToggle={() => onUpdateSettings({ screenFlash: meta.settings.screenFlash === false })}
+                  label="Screen Flash"
+                  description="Elemental flash on major attacks"
+                  accent="indigo"
+                  reducedMotion={reducedMotion}
+                />
+                <SquashSwitch
+                  checked={meta.settings.textScale === 'large'}
+                  onToggle={() =>
+                    onUpdateSettings({
+                      textScale: meta.settings.textScale === 'large' ? 'normal' : 'large',
+                    })
+                  }
+                  label="Large Text"
+                  description="Increase interface text scaling"
+                  accent="amber"
+                  reducedMotion={reducedMotion}
+                />
+              </div>
+            )}
+
             <button
               onClick={() => {
                 setPauseOpen(false);
@@ -1415,7 +1769,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
               }}
               className="pixel-btn w-full flex items-center justify-center gap-2 bg-slate-800 hover:bg-slate-700 text-white font-pixel text-xs rounded border-2 border-slate-600"
             >
-              <Home className="w-4 h-4" /> Save & Return to Title
+              <Home className="w-4 h-4" /> Save &amp; Return to Title
             </button>
           </div>
         </div>

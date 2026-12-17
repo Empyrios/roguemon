@@ -19,6 +19,7 @@ import {
 } from '../services/multiplayerTransport';
 import { getSpecies } from '../data/species';
 import { SpriteImage } from './SpriteImage';
+import { SaveStatusPill } from './ui/VisualPrimitives';
 import { audio } from '../services/audio';
 
 interface MultiplayerHudProps {
@@ -73,10 +74,41 @@ export const MultiplayerHud: React.FC<MultiplayerHudProps> = ({
   const canTrade = room.mode === 'coop' && myParty.length > 0 && partnerParty.length > 0;
   const canPvp = room.mode === 'versus' && myParty.length > 0 && partnerParty.length > 0;
 
+  const statusMeta =
+    partner && partnerOnline
+      ? {
+          dot: 'bg-emerald-400 animate-pulse',
+          label: 'SYNCED',
+          badgeClass: 'bg-emerald-950/90 border-emerald-400/70 text-emerald-200',
+          detail: `Connected with ${partner.name} · 2P session active`,
+        }
+      : connStatus === 'connecting'
+        ? {
+            dot: 'bg-amber-400 animate-pulse',
+            label: 'RECONNECTING…',
+            badgeClass: 'bg-amber-950/90 border-amber-400/70 text-amber-200',
+            detail: 'Reconnecting to your 2P room. Your 2P run is preserved and will never downgrade to solo.',
+          }
+        : connStatus === 'connected' || connStatus === 'waiting'
+          ? {
+              dot: 'bg-amber-400',
+              label: 'WAITING P2',
+              badgeClass: 'bg-amber-950/90 border-amber-400/70 text-amber-200',
+              detail: partner
+                ? `Waiting for ${partner.name} to reconnect to room ${room.roomCode}.`
+                : `Waiting for Player 2 to join room ${room.roomCode}.`,
+            }
+          : {
+              dot: 'bg-rose-500',
+              label: 'OFFLINE',
+              badgeClass: 'bg-rose-950/95 border-rose-400/80 text-rose-200',
+              detail: 'Connection interrupted. 2P session state is safely saved locally — reopen or stay to reconnect.',
+            };
+
   return (
     <>
-      {/* Compact Floating Live Multiplayer Bar (top-center below header so it never overlaps Draft footer or Battle buttons) */}
-      <div className="fixed top-14 left-1/2 -translate-x-1/2 z-40 flex flex-col items-center gap-1.5 pointer-events-none">
+      {/* Compact Floating Live Multiplayer Bar (top-right below header so it never overlaps Enemy HUD plate or Battle controls) */}
+      <div className="fixed top-14 right-3 z-40 flex flex-col items-end gap-1.5 pointer-events-none">
         {/* Main Compact Pill */}
         <button
           onClick={() => {
@@ -85,16 +117,9 @@ export const MultiplayerHud: React.FC<MultiplayerHudProps> = ({
           }}
           className="pointer-events-auto flex items-center gap-2 bg-slate-900/95 hover:bg-slate-800 border-2 border-sky-400/80 rounded-full px-3 py-1 shadow-xl transition"
           title="Open 2P Partner Hub"
+          aria-label={`Multiplayer status: ${statusMeta.label}, Room ${room.roomCode}`}
         >
-          <span
-            className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-              partner && partnerOnline
-                ? 'bg-emerald-400 animate-pulse'
-                : connStatus === 'connected' || connStatus === 'waiting'
-                  ? 'bg-amber-400'
-                  : 'bg-rose-500'
-            }`}
-          />
+          <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${statusMeta.dot}`} />
           {room.mode === 'coop' ? (
             <Users className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
           ) : (
@@ -102,6 +127,9 @@ export const MultiplayerHud: React.FC<MultiplayerHudProps> = ({
           )}
           <span className="font-pixel text-[10px] text-white">
             {room.roomCode}
+          </span>
+          <span className={`px-1.5 py-0.5 rounded border font-pixel text-[8px] ${statusMeta.badgeClass}`}>
+            {statusMeta.label}
           </span>
           <span className="text-[10px] text-slate-300 hidden sm:inline">
             · {partner ? `${partner.name} (W${partner.wave})` : 'Waiting P2'}
@@ -181,12 +209,13 @@ export const MultiplayerHud: React.FC<MultiplayerHudProps> = ({
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header */}
-            <div className="flex items-center justify-between border-b border-slate-700 pb-2">
-              <div className="flex items-center gap-2">
+            <div className="flex items-center justify-between border-b border-slate-700 pb-2 gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <Wifi className={`w-4 h-4 ${partnerOnline ? 'text-emerald-400' : 'text-amber-400'}`} />
                 <span className="font-pixel text-xs text-white">
                   {room.mode === 'coop' ? '2P CO-OP HUB' : '2P VERSUS HUB'} · {room.roomCode}
                 </span>
+                <SaveStatusPill savedAt={room.updatedAt ?? Date.now()} compact />
               </div>
               <button
                 onClick={() => setOpen(false)}
@@ -195,6 +224,16 @@ export const MultiplayerHud: React.FC<MultiplayerHudProps> = ({
               >
                 <X className="w-4 h-4" />
               </button>
+            </div>
+
+            {/* Connection & Session Reliability Status Banner (Issue #131) */}
+            <div className={`rounded-lg border px-3 py-2 text-[11px] flex items-center justify-between gap-2 ${statusMeta.badgeClass}`}>
+              <div className="space-y-0.5">
+                <div className="font-pixel text-[9px] uppercase">
+                  Status: {statusMeta.label} · Role: {role.toUpperCase()}
+                </div>
+                <div className="opacity-90">{statusMeta.detail}</div>
+              </div>
             </div>
 
             {/* Incoming Trade Offer inside Partner Hub (never occluded!) */}

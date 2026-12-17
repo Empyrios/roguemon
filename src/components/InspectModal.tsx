@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect } from 'react';
+import { motion } from 'framer-motion';
 import { X, Sparkles, Shield } from 'lucide-react';
 import { MoveDef, PokemonInstance } from '../types/pokemon';
 import { getSpecies } from '../data/species';
@@ -10,9 +11,10 @@ import { getCustomForm } from '../data/customForms';
 import { getEffectiveTypes } from '../engine/stats';
 import { explainPokemonInteractionsStructured } from '../engine/qolAndPresets';
 import { EXCEPTIONAL_TRAITS } from '../data/exceptionalCreatures';
-import { getEffectivenessLabel, getTypeEffectiveness } from '../data/typesChart';
+import { getEffectivenessLabel, getTypeEffectiveness, TYPE_COLORS } from '../data/typesChart';
 import { SpriteImage } from './SpriteImage';
 import { TypeBadge } from './TypeBadge';
+import { RarityBadge } from './ui/VisualPrimitives';
 
 interface PokemonInspectProps {
   pokemon: PokemonInstance;
@@ -32,20 +34,58 @@ export const PokemonInspectModal: React.FC<PokemonInspectProps> = ({ pokemon, la
   const traitDef = pokemon.exceptionalTrait ? EXCEPTIONAL_TRAITS[pokemon.exceptionalTrait] : null;
 
   const stageEntries = Object.entries(pokemon.statStages).filter(([, v]) => v !== 0);
+  const primaryTypeHex = TYPE_COLORS[effectiveTypes[0]]?.hex ?? '#38bdf8';
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const statRows: Array<{ key: 'hp' | 'atk' | 'def' | 'spa' | 'spd' | 'spe'; label: string; value: number; color: string }> = [
+    { key: 'hp', label: 'HP', value: pokemon.maxHp, color: 'bg-emerald-400' },
+    { key: 'atk', label: 'ATK', value: pokemon.stats.atk, color: 'bg-rose-400' },
+    { key: 'def', label: 'DEF', value: pokemon.stats.def, color: 'bg-amber-400' },
+    { key: 'spa', label: 'SPA', value: pokemon.stats.spa, color: 'bg-fuchsia-400' },
+    { key: 'spd', label: 'SPD', value: pokemon.stats.spd, color: 'bg-teal-400' },
+    { key: 'spe', label: 'SPE', value: pokemon.stats.spe, color: 'bg-sky-400' },
+  ];
+  const maxStatRef = Math.max(120, ...statRows.map((s) => s.value));
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-3"
+      className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-3"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Inspect ${sp.name}`}
       onClick={onClose}
     >
-      <div
-        className="w-full max-w-md max-h-[88dvh] overflow-y-auto bg-slate-900 pixel-panel rounded-lg p-4 space-y-3"
+      <motion.div
+        initial={{ opacity: 0, scale: 0.96, y: 8 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={{ duration: 0.18 }}
+        className="w-full max-w-md max-h-[88dvh] overflow-y-auto rpg-window rounded-2xl p-4 space-y-3"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-2 border-b border-slate-700 pb-2">
+        <div className="flex items-start justify-between gap-2 border-b border-slate-700 pb-2.5">
           <div className="flex items-center gap-3">
-            <div className="w-16 h-16 bg-slate-800/80 rounded border border-slate-700 flex items-center justify-center">
-              <SpriteImage speciesId={pokemon.speciesId} shiny={pokemon.shiny} customFormId={pokemon.customFormId} className="w-14 h-14" />
+            <div
+              className="relative w-18 h-18 rounded-xl border-2 border-slate-600 flex items-center justify-center overflow-hidden shrink-0"
+              style={{
+                background: `radial-gradient(circle at 50% 45%, ${primaryTypeHex}38 0%, #0f172a 78%)`,
+              }}
+            >
+              <SpriteImage
+                speciesId={pokemon.speciesId}
+                shiny={pokemon.shiny}
+                shinyTier={pokemon.shinyTier}
+                customFormId={pokemon.customFormId}
+                activeTransform={pokemon.activeTransform}
+                fusion={pokemon.fusion}
+                className="w-16 h-16"
+              />
             </div>
             <div>
               {label && <div className="text-[10px] font-pixel text-amber-400 uppercase">{label}</div>}
@@ -80,14 +120,34 @@ export const PokemonInspectModal: React.FC<PokemonInspectProps> = ({ pokemon, la
           </button>
         </div>
 
-        {/* Stats */}
-        <div className="grid grid-cols-3 gap-2 text-xs bg-slate-950/60 p-2.5 rounded border border-slate-800">
-          <div><span className="text-slate-400">HP:</span> <span className="font-mono font-bold text-emerald-400">{pokemon.hp}/{pokemon.maxHp}</span></div>
-          <div><span className="text-slate-400">ATK:</span> <span className="font-mono font-bold">{pokemon.stats.atk}</span></div>
-          <div><span className="text-slate-400">DEF:</span> <span className="font-mono font-bold">{pokemon.stats.def}</span></div>
-          <div><span className="text-slate-400">SPA:</span> <span className="font-mono font-bold">{pokemon.stats.spa}</span></div>
-          <div><span className="text-slate-400">SPD:</span> <span className="font-mono font-bold">{pokemon.stats.spd}</span></div>
-          <div><span className="text-slate-400">SPE:</span> <span className="font-mono font-bold text-sky-300">{pokemon.stats.spe}</span></div>
+        {/* Visual Stat Breakdown with Nature Indicators (Issue #127) */}
+        <div className="space-y-1.5 bg-slate-950/75 p-2.5 rounded-lg border border-slate-800">
+          <div className="flex items-center justify-between text-[10px] font-pixel text-slate-400">
+            <span>COMBAT STATS</span>
+            <span className="text-emerald-300">
+              HP {pokemon.hp}/{pokemon.maxHp}
+            </span>
+          </div>
+          {statRows.map((row) => {
+            const isUp = nature?.up === row.key;
+            const isDown = nature?.down === row.key;
+            const pct = Math.max(8, Math.min(100, Math.round((row.value / maxStatRef) * 100)));
+            return (
+              <div key={row.key} className="flex items-center gap-2 text-[11px]">
+                <span className="w-11 font-pixel text-[9px] text-slate-300 flex items-center gap-0.5 shrink-0">
+                  {row.label}
+                  {isUp && <span className="text-emerald-400" title="Boosted by Nature">▲</span>}
+                  {isDown && <span className="text-rose-400" title="Reduced by Nature">▼</span>}
+                </span>
+                <div className="flex-1 h-2 bg-slate-900 rounded-full overflow-hidden border border-slate-800">
+                  <div className={`h-full ${row.color}`} style={{ width: `${pct}%` }} />
+                </div>
+                <span className="w-9 text-right font-mono font-bold text-slate-100 tabular-nums shrink-0">
+                  {row.value}
+                </span>
+              </div>
+            );
+          })}
         </div>
 
         {/* Active Stat Stages */}
@@ -183,11 +243,14 @@ export const PokemonInspectModal: React.FC<PokemonInspectProps> = ({ pokemon, la
               {pokemon.heldItems.map((h) => {
                 const it = getItem(h.itemId);
                 return (
-                  <div key={h.itemId} className="flex items-center justify-between bg-slate-800/70 px-2.5 py-1.5 rounded border border-slate-700 text-xs">
-                    <div>
-                      <span className="mr-1.5">{it.icon}</span>
-                      <span className="font-semibold text-white">{it.name}</span>
-                      <span className="text-slate-400 ml-2">{it.description}</span>
+                  <div key={h.itemId} className="flex items-center justify-between gap-2 bg-slate-800/75 px-2.5 py-1.5 rounded-lg border border-slate-700 text-xs">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span>{it.icon}</span>
+                        <span className="font-semibold text-white">{it.name}</span>
+                        <RarityBadge rarity={it.rarity} compact />
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-0.5">{it.description}</div>
                     </div>
                     <span className="font-pixel text-amber-300 ml-2 shrink-0">x{h.count}</span>
                   </div>
@@ -261,7 +324,7 @@ export const PokemonInspectModal: React.FC<PokemonInspectProps> = ({ pokemon, la
             })}
           </div>
         </div>
-      </div>
+      </motion.div>
     </div>
   );
 };

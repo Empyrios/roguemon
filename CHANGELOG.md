@@ -1,5 +1,13 @@
 # Roguemon Changelog
 
+## [1.9.0] — 2026-12-17
+### Visual, UI/UX & Animation Overhaul (Design Follow-up `#126`–`#135`)
+- **Battle HUD & Tactical Control Deck (`#128`, `#135`)**: Redesigned Enemy & Player HUD cards with obsidian-glass layering, embedded animated portrait chips, type-adaptive ambient glows, glossy multi-stop HP bars with delayed damage trails, low-HP heartbeat glow, rolling numeric counters, sliding spring tab bar (`Fight / Ball / Party / Run`), cursor-spotlight elemental Move Cards, and polished Pokéball & Party switcher cards.
+- **5-Beat Combat Animations & Living Biomes (`#132`)**: Structured `MoveAnimationLayer.tsx` around Anticipation → Travel/Contact → Impact → Recovery with dedicated secondary effects (stat buffs/debuffs, healing, boss shield shatter, status, recoil) and added lightweight biome-specific atmospheric layers across all 16 biomes in `BattleBackdrop.tsx` (drifting leaves, snow, embers, fireflies, water shimmer, mist, sparks, stars).
+- **Adventure Map Semantic Zoom & Traversal (`#129`)**: Added Overview / Standard / Detail semantic zoom levels, curved SVG route paths with animated active dashes, risk/reward badges, and an animated Lead Pokémon avatar that glides along the chosen path.
+- **8-Tier Rarity Reveals, Equipment Preview & Inspection (`#126`, `#127`, `#130`)**: Added colour + non-colour glyph `RarityBadge` across all 8 approved tiers (Normal Grey → Primordial Rainbow), proportionate skippable reward reveals and side-by-side equipment previews in `ShopScreen.tsx`, visual stat bars with Nature indicators in `InspectModal.tsx`, and a 3-branch connected Skill Tree with sticky Upgrade Preview inspector in `MetaProgressionModal.tsx`.
+- **Cinematic Encounters, Hall of Fame & Multiplayer/Save Visibility (`#131`, `#133`, `#134`)**: Added always-skippable non-blocking `CinematicOverlay` banners (Boss/Rival/Echo Finale/Exceptional/Transformations), explicit 2P connection status pills (`SYNCED` / `RECONNECTING…` / `WAITING P2` / `OFFLINE`) and `SaveStatusPill` indicators, and live Pause accessibility `SquashSwitch` controls (`Reduced Motion`, `Screen Shake`, `Screen Flash`, `Large Text`) with full save backwards compatibility (84/84 automated tests passing).
+
 ## [1.8.1] — 2026-12-16
 ### v1.8.0 Audit Reconciliation, Full UI/Engine Wiring & Verification (`HYP-127`, `HYP-164`, `HYP-192`, `HYP-199`, `HYP-203`, `HYP-208`, `HYP-210`–`216`, `HYP-218`, `HYP-225`, `HYP-227`–`228`, `HYP-238`–`239`)
 - **Live Rules & Interaction Inspector (`HYP-192`)**: Wired `explainPokemonInteractionsStructured` into `InspectModal.tsx` with live active/inactive conditional ability states, item stack counts/caps, set synergies, form passives, and enemy-spoiler protection.

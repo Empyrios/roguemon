@@ -1,15 +1,14 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Search, X, Hammer, Layers, Sparkles, BookOpen } from 'lucide-react';
 import { RunState } from '../types/pokemon';
 import { getItem, ITEM_LIST } from '../data/items';
 import { RELIC_LIST } from '../data/relics';
 import {
   CURSED_AND_DIVINE_PACTS,
-  EIGHT_TIER_RARITY,
   FORGE_RECIPES,
   ITEM_SET_BONUSES,
-  mapLootToStandardTier,
 } from '../data/contentExpansion';
+import { RarityBadge, SpringTabBar } from './ui/VisualPrimitives';
 import { audio } from '../services/audio';
 
 interface ItemEncyclopediaModalProps {
@@ -29,6 +28,14 @@ export const ItemEncyclopediaModal: React.FC<ItemEncyclopediaModalProps> = ({
   const [query, setQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [forgeMsg, setForgeMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
 
   const filteredItems = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -67,30 +74,21 @@ export const ItemEncyclopediaModal: React.FC<ItemEncyclopediaModalProps> = ({
           </button>
         </div>
 
-        <div className="grid grid-cols-4 gap-1 p-2 bg-slate-950 border-b border-slate-800 shrink-0">
-          {[
-            { id: 'items' as const, label: `Items (${ITEM_LIST.length})`, icon: BookOpen },
-            { id: 'relics' as const, label: `Relics (${RELIC_LIST.length})`, icon: Layers },
-            { id: 'sets' as const, label: 'Sets & Pacts', icon: Sparkles },
-            { id: 'forge' as const, label: 'Item Forge', icon: Hammer },
-          ].map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => {
-                audio.playBlip();
-                setTab(id);
-              }}
-              className={`min-h-[38px] px-2 rounded font-pixel text-[10px] flex items-center justify-center gap-1.5 ${
-                tab === id
-                  ? 'bg-amber-500 text-slate-950 border border-amber-200'
-                  : 'bg-slate-900 text-slate-300 border border-slate-800'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">{label}</span>
-            </button>
-          ))}
+        <div className="p-2 bg-slate-950 border-b border-slate-800 shrink-0">
+          <SpringTabBar
+            layoutGroupId="encyclopedia-tabs"
+            activeId={tab}
+            onChange={(id) => {
+              audio.playBlip();
+              setTab(id);
+            }}
+            tabs={[
+              { id: 'items', label: 'Items', icon: <BookOpen className="w-3.5 h-3.5" />, badge: ITEM_LIST.length },
+              { id: 'relics', label: 'Relics', icon: <Layers className="w-3.5 h-3.5" />, badge: RELIC_LIST.length },
+              { id: 'sets', label: 'Sets & Pacts', icon: <Sparkles className="w-3.5 h-3.5" /> },
+              { id: 'forge', label: 'Item Forge', icon: <Hammer className="w-3.5 h-3.5" /> },
+            ]}
+          />
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-3">
@@ -123,46 +121,41 @@ export const ItemEncyclopediaModal: React.FC<ItemEncyclopediaModalProps> = ({
                 </select>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                {filteredItems.map((it) => {
-                  const std = EIGHT_TIER_RARITY[mapLootToStandardTier(it.rarity)];
-                  return (
-                    <div key={it.id} className="bg-slate-950 border border-slate-800 rounded-lg p-2.5 space-y-1">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="font-pixel text-xs text-white flex items-center gap-1.5 truncate">
-                          <span>{it.icon}</span>
-                          <span className="truncate">{it.name}</span>
-                        </span>
-                        <span className={`px-1.5 py-0.5 rounded font-pixel text-[8px] uppercase shrink-0 ${std.badgeClass}`}>
-                          {std.label}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-slate-300 leading-snug">{it.description}</p>
+                {filteredItems.map((it) => (
+                  <div key={it.id} className="bg-slate-950 border border-slate-800 rounded-lg p-2.5 space-y-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-pixel text-xs text-white flex items-center gap-1.5 truncate">
+                        <span>{it.icon}</span>
+                        <span className="truncate">{it.name}</span>
+                      </span>
+                      <RarityBadge rarity={it.rarity} compact />
                     </div>
-                  );
-                })}
+                    <p className="text-[11px] text-slate-300 leading-snug">{it.description}</p>
+                  </div>
+                ))}
               </div>
             </>
           )}
 
           {tab === 'relics' && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {RELIC_LIST.map((r) => {
-                const std = EIGHT_TIER_RARITY[mapLootToStandardTier(r.rarity)];
-                return (
-                  <div key={r.id} className="bg-slate-950 border border-indigo-500/40 rounded-lg p-3 space-y-1">
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="font-pixel text-xs text-white flex items-center gap-1.5">
-                        <span className="text-lg">{r.icon}</span> {r.name}
-                      </span>
-                      <span className={`px-1.5 py-0.5 rounded font-pixel text-[8px] uppercase ${std.badgeClass}`}>
+              {RELIC_LIST.map((r) => (
+                <div key={r.id} className="bg-slate-950 border border-indigo-500/40 rounded-lg p-3 space-y-1">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-pixel text-xs text-white flex items-center gap-1.5">
+                      <span className="text-lg">{r.icon}</span> {r.name}
+                    </span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <RarityBadge rarity={r.rarity} compact />
+                      <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 font-pixel text-[8px] uppercase">
                         Max x{r.maxStack}
                       </span>
                     </div>
-                    <p className="text-[11px] text-slate-300">{r.description}</p>
-                    <div className="text-[10px] text-indigo-300 font-pixel">Applies to: {r.beneficiarySummary}</div>
                   </div>
-                );
-              })}
+                  <p className="text-[11px] text-slate-300">{r.description}</p>
+                  <div className="text-[10px] text-indigo-300 font-pixel">Applies to: {r.beneficiarySummary}</div>
+                </div>
+              ))}
             </div>
           )}
 
