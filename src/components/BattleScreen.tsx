@@ -206,13 +206,13 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
   // Visual playback state driven sequentially by BattleEvent[]
   const [isAnimating, setIsAnimating] = useState(false);
   const [logText, setLogText] = useState('');
-  const [playerLunge, setPlayerLunge] = useState(false);
-  const [enemyLunge, setEnemyLunge] = useState(false);
+  const [playerPose, setPlayerPose] = useState<'idle' | 'windup' | 'lunge' | 'cast'>('idle');
+  const [enemyPose, setEnemyPose] = useState<'idle' | 'windup' | 'lunge' | 'cast'>('idle');
   const [playerHit, setPlayerHit] = useState(false);
   const [enemyHit, setEnemyHit] = useState(false);
   const [screenShake, setScreenShake] = useState(false);
   const [floatingTexts, setFloatingTexts] = useState<FloatingHitText[]>([]);
-  const [ballAnim, setBallAnim] = useState<{ active: boolean; ballId: string; shakes: number; caught: boolean } | null>(null);
+  const [ballAnim, setBallAnim] = useState<{ active: boolean; ballId: string; shakes: number; caught: boolean; throwing?: boolean } | null>(null);
   const [activeMoveAnim, setActiveMoveAnim] = useState<ActiveMoveAnim | null>(null);
   const [secondaryFx, setSecondaryFx] = useState<ActiveSecondaryFx | null>(null);
   const [cinematicBanner, setCinematicBanner] = useState<CinematicBannerData | null>(null);
@@ -372,24 +372,35 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
               Boolean(meta.settings.reducedMotion),
               Boolean(meta.settings.skipAnimations)
             );
+            const mvDef = getMove(ev.moveId);
+            const isPhysical = mvDef.category === 'physical';
+            const setAttackerPose = ev.side === 'player' ? setPlayerPose : setEnemyPose;
             setLogText(`${ev.side === 'player' ? playerDisplayName : enemyDisplayName} used ${ev.moveName}!`);
             if (!meta.settings.skipAnimations) {
               setActiveMoveAnim({ key: ++floatIdRef.current, moveId: ev.moveId, side: ev.side });
             }
-            const lungeMs = Math.max(90, Math.round(animMs * 0.36));
-            const restMs = Math.max(40, animMs - lungeMs);
-            if (ev.side === 'player') {
-              setPlayerLunge(true);
-              await new Promise((r) => setTimeout(r, lungeMs));
+            if (reducedMotion || meta.settings.skipAnimations) {
+              await new Promise((r) => setTimeout(r, animMs));
               if (cancelled) return;
-              setPlayerLunge(false);
-            } else {
-              setEnemyLunge(true);
-              await new Promise((r) => setTimeout(r, lungeMs));
-              if (cancelled) return;
-              setEnemyLunge(false);
+              setActiveMoveAnim(null);
+              break;
             }
-            // Wait for the full move animation to finish recognisably before advancing (HYP-142)
+            const windupMs = Math.max(55, Math.round(animMs * 0.2));
+            const execMs = Math.max(85, Math.round(animMs * 0.36));
+            const restMs = Math.max(45, animMs - windupMs - execMs);
+
+            // Beat 1: Anticipation wind-up
+            setAttackerPose('windup');
+            await new Promise((r) => setTimeout(r, windupMs));
+            if (cancelled) return;
+
+            // Beat 2-3: Physical lunge OR Special/Status cast recoil
+            setAttackerPose(isPhysical ? 'lunge' : 'cast');
+            await new Promise((r) => setTimeout(r, execMs));
+            if (cancelled) return;
+
+            // Beat 4-5: Recovery back to idle while impact shockwave finishes
+            setAttackerPose('idle');
             await new Promise((r) => setTimeout(r, restMs + 35));
             if (cancelled) return;
             setActiveMoveAnim(null);
@@ -450,12 +461,13 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
             break;
 
           case 'DAMAGE': {
-            if (ev.effectiveness >= 2 || ev.isCrit || ev.shieldBroken) {
+            const heavyHit = ev.effectiveness >= 2 || ev.isCrit || ev.shieldBroken;
+            if (heavyHit) {
               audio.playSuperEffective();
               haptics.superEffective();
               if (allowShake) {
                 setScreenShake(true);
-                setTimeout(() => setScreenShake(false), 260);
+                setTimeout(() => setScreenShake(false), 300);
               }
             } else if (ev.effectiveness < 1) {
               audio.playNotVeryEffective();
@@ -482,10 +494,10 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
 
             if (ev.targetSide === 'enemy') {
               setEnemyHit(true);
-              setTimeout(() => setEnemyHit(false), 260);
+              setTimeout(() => setEnemyHit(false), heavyHit ? 340 : 250);
             } else {
               setPlayerHit(true);
-              setTimeout(() => setPlayerHit(false), 260);
+              setTimeout(() => setPlayerHit(false), heavyHit ? 340 : 250);
             }
 
             const tag = ev.shieldBroken
@@ -500,7 +512,12 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                   ? 'text-slate-300'
                   : 'text-rose-400';
             pushFloat(ev.targetSide, tag, color);
-            await wait(420);
+            // Brief hitstop freeze on heavy hits for tactile punch
+            if (heavyHit && !reducedMotion) {
+              await new Promise((r) => setTimeout(r, 75));
+              if (cancelled) return;
+            }
+            await wait(380);
             break;
           }
 
@@ -537,8 +554,8 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
 
           case 'BALL_THROW':
             audio.playBallThrow();
-            setBallAnim({ active: true, ballId: ev.ballId, shakes: 0, caught: false });
-            await wait(450);
+            setBallAnim({ active: true, ballId: ev.ballId, shakes: 0, caught: false, throwing: true });
+            await wait(480);
             break;
 
           case 'BALL_SHAKE':
@@ -549,6 +566,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
               ballId: prev?.ballId ?? 'poke_ball',
               shakes: ev.shakeNumber,
               caught: false,
+              throwing: false,
             }));
             await wait(520);
             break;
@@ -1039,12 +1057,46 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                 key={`${player.uid}_${player.activeTransform?.type ?? 'base'}`}
                 initial={{ x: -50, opacity: 0 }}
                 animate={{
-                  x: playerLunge ? 34 : playerHit ? -14 : 0,
-                  y: playerLunge ? -16 : 0,
-                  scale: playerIsMax ? 1.24 : 1,
-                  opacity: player.hp <= 0 ? 0.15 : playerHit ? 0.5 : 1,
+                  x:
+                    playerPose === 'lunge'
+                      ? 48
+                      : playerPose === 'windup'
+                        ? -12
+                        : playerPose === 'cast'
+                          ? -6
+                          : playerHit
+                            ? -18
+                            : 0,
+                  y:
+                    playerPose === 'lunge'
+                      ? -22
+                      : playerPose === 'windup'
+                        ? 4
+                        : playerPose === 'cast'
+                          ? -8
+                          : 0,
+                  scaleX: playerIsMax
+                    ? 1.24
+                    : playerHit
+                      ? 0.85
+                      : playerPose === 'windup'
+                        ? 1.09
+                        : playerPose === 'lunge'
+                          ? 1.12
+                          : 1,
+                  scaleY: playerIsMax
+                    ? 1.24
+                    : playerHit
+                      ? 1.15
+                      : playerPose === 'windup'
+                        ? 0.9
+                        : playerPose === 'lunge'
+                          ? 0.92
+                          : 1,
+                  opacity: player.hp <= 0 ? 0.15 : 1,
+                  filter: playerHit ? 'brightness(2.5) saturate(0.25)' : 'brightness(1) saturate(1)',
                 }}
-                transition={{ duration: 0.18 }}
+                transition={{ type: 'spring', stiffness: 460, damping: 24 }}
                 className="relative z-10 cursor-pointer origin-bottom"
                 onClick={() => setInspectMon({ mon: player, label: 'Your Active Pokémon' })}
               >
@@ -1084,10 +1136,10 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                   .map((f) => (
                     <motion.div
                       key={f.id}
-                      initial={{ y: 0, opacity: 1, scale: 0.8 }}
-                      animate={{ y: -42, opacity: 0, scale: 1.15 }}
+                      initial={{ y: 4, opacity: 1, scale: 0.55 }}
+                      animate={{ y: -48, opacity: [1, 1, 0], scale: [1.35, 1.05, 0.95] }}
                       exit={{ opacity: 0 }}
-                      transition={{ duration: 0.85 }}
+                      transition={{ duration: 0.85, ease: 'easeOut' }}
                       className={`absolute -top-4 left-1/2 -translate-x-1/2 font-pixel text-xs sm:text-sm whitespace-nowrap drop-shadow-[0_2px_2px_rgba(0,0,0,0.95)] z-30 ${f.color}`}
                     >
                       {f.text}
@@ -1101,12 +1153,20 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
               <BattlePad biomeId={run.biomeId} size="enemy" />
               {ballAnim?.active ? (
                 <motion.div
+                  key={`ball-${ballAnim.shakes}-${ballAnim.caught ? 'c' : 's'}`}
+                  initial={
+                    ballAnim.throwing && !reducedMotion
+                      ? { x: -135, y: 110, scale: 0.55, rotate: -220, opacity: 0.9 }
+                      : false
+                  }
                   animate={
                     ballAnim.caught
-                      ? { scale: [1, 1.25, 1], rotate: 0 }
-                      : { rotate: [0, -24, 24, -16, 16, 0] }
+                      ? { x: 0, y: 0, scale: [1, 1.3, 1], rotate: 0, opacity: 1 }
+                      : ballAnim.throwing
+                        ? { x: 0, y: [110, -28, 0], scale: [0.55, 1.15, 1], rotate: 0, opacity: 1 }
+                        : { x: 0, y: 0, rotate: [0, -26, 26, -16, 16, 0], scale: 1, opacity: 1 }
                   }
-                  transition={{ duration: 0.45 }}
+                  transition={{ duration: ballAnim.throwing ? 0.44 : 0.42, ease: 'easeOut' }}
                   className="w-24 h-24 sm:w-32 sm:h-32 flex flex-col items-center justify-center relative z-20"
                 >
                   {getItem(ballAnim.ballId).spriteUrl ? (
@@ -1133,12 +1193,46 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                     key={`${enemy.uid}_${enemy.activeTransform?.type ?? 'base'}`}
                     initial={{ x: 50, opacity: 0 }}
                     animate={{
-                      x: enemyLunge ? -34 : enemyHit ? 14 : 0,
-                      y: enemyLunge ? 16 : 0,
-                      scale: enemyIsMax ? 1.24 : 1,
-                      opacity: enemy.hp <= 0 ? 0.15 : enemyHit ? 0.5 : 1,
+                      x:
+                        enemyPose === 'lunge'
+                          ? -48
+                          : enemyPose === 'windup'
+                            ? 12
+                            : enemyPose === 'cast'
+                              ? 6
+                              : enemyHit
+                                ? 18
+                                : 0,
+                      y:
+                        enemyPose === 'lunge'
+                          ? 22
+                          : enemyPose === 'windup'
+                            ? -4
+                            : enemyPose === 'cast'
+                              ? 6
+                              : 0,
+                      scaleX: enemyIsMax
+                        ? 1.24
+                        : enemyHit
+                          ? 0.85
+                          : enemyPose === 'windup'
+                            ? 1.09
+                            : enemyPose === 'lunge'
+                              ? 1.12
+                              : 1,
+                      scaleY: enemyIsMax
+                        ? 1.24
+                        : enemyHit
+                          ? 1.15
+                          : enemyPose === 'windup'
+                            ? 0.9
+                            : enemyPose === 'lunge'
+                              ? 0.92
+                              : 1,
+                      opacity: enemy.hp <= 0 ? 0.15 : 1,
+                      filter: enemyHit ? 'brightness(2.5) saturate(0.25)' : 'brightness(1) saturate(1)',
                     }}
-                    transition={{ duration: 0.18 }}
+                    transition={{ type: 'spring', stiffness: 460, damping: 24 }}
                     className="relative z-10 cursor-pointer origin-bottom"
                     onClick={() => setInspectMon({ mon: enemy, label: enemy.isBoss ? 'Biome Boss' : 'Foe' })}
                   >
@@ -1164,10 +1258,10 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                   .map((f) => (
                     <motion.div
                       key={f.id}
-                      initial={{ y: 0, opacity: 1, scale: 0.8 }}
-                      animate={{ y: -42, opacity: 0, scale: 1.15 }}
+                      initial={{ y: 4, opacity: 1, scale: 0.55 }}
+                      animate={{ y: -48, opacity: [1, 1, 0], scale: [1.35, 1.05, 0.95] }}
                       exit={{ opacity: 0 }}
-                      transition={{ duration: 0.85 }}
+                      transition={{ duration: 0.85, ease: 'easeOut' }}
                       className={`absolute -top-4 left-1/2 -translate-x-1/2 font-pixel text-xs sm:text-sm whitespace-nowrap drop-shadow-[0_2px_2px_rgba(0,0,0,0.95)] z-30 ${f.color}`}
                     >
                       {f.text}

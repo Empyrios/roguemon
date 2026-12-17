@@ -1,5 +1,9 @@
 # Roguemon Changelog
 
+## [1.9.2] — 2026-12-17
+- **60fps HTML5 Canvas VFX Engine**: Rebuilt `MoveAnimationLayer.tsx` on a hardware-accelerated `<canvas>` with additive-blended (`lighter`) beams, procedural multi-fork lightning bolts, tapered anime slash arcs, 3D orbiting pixel blades, intertwined dragon helices, falling meteors, shockwave rings, and physics particles across all 23 move styles.
+- **Creature Squash-and-Stretch, Hitstop & Ball Arc**: Upgraded `BattleScreen.tsx` with 5-beat creature poses (`windup`, `lunge`, `cast`, `idle`), white hit-flash + squash-and-stretch knockback, 75ms impact hitstop on crits/super-effective hits, and parabolic Pokéball throws.
+
 ## [1.9.1] — 2026-12-17
 - **Persistent Version Watermark**: Added an always-visible, non-blocking `v{version}` badge in the bottom-right corner across all game screens, automatically synced with `package.json`.
 - **Documentation**: Updated `README.md` badges to reflect `v1.9.1` and `84/84` passing Vitest checks.
