@@ -12,11 +12,11 @@
 [![Play Now](https://img.shields.io/badge/▶_PLAY_NOW-https%3A%2F%2Fempyrios.github.io%2Froguemon%2F-22c55e?style=for-the-badge)](https://empyrios.github.io/roguemon/)
 
 [![Deploy Status](https://github.com/Empyrios/roguemon/actions/workflows/deploy.yml/badge.svg)](https://github.com/Empyrios/roguemon/actions/workflows/deploy.yml)
-![Version](https://img.shields.io/badge/Version-v1.8.1-3b82f6?style=flat-square)
+![Version](https://img.shields.io/badge/Version-v1.9.1-3b82f6?style=flat-square)
 ![Pokémon Roster](https://img.shields.io/badge/Pok%C3%A9mon-1%2C025_(Gen_1--9)-ef4444?style=flat-square)
 ![Pixel Arenas](https://img.shields.io/badge/Pixel_Arenas-16_Biomes-f59e0b?style=flat-square)
 ![Move Animations](https://img.shields.io/badge/Move_Animations-161%2F161_(23_Styles)-8b5cf6?style=flat-square)
-![Tests](https://img.shields.io/badge/Vitest-81%2F81_Passing-10b981?style=flat-square)
+![Tests](https://img.shields.io/badge/Vitest-84%2F84_Passing-10b981?style=flat-square)
 ![Installable PWA](https://img.shields.io/badge/PWA-Windows_%26_Android-06b6d4?style=flat-square)
 
 <br />

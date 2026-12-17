@@ -1,5 +1,9 @@
 # Roguemon Changelog
 
+## [1.9.1] — 2026-12-17
+- **Persistent Version Watermark**: Added an always-visible, non-blocking `v{version}` badge in the bottom-right corner across all game screens, automatically synced with `package.json`.
+- **Documentation**: Updated `README.md` badges to reflect `v1.9.1` and `84/84` passing Vitest checks.
+
 ## [1.9.0] — 2026-12-17
 ### Visual, UI/UX & Animation Overhaul (Design Follow-up `#126`–`#135`)
 - **Battle HUD & Tactical Control Deck (`#128`, `#135`)**: Redesigned Enemy & Player HUD cards with obsidian-glass layering, embedded animated portrait chips, type-adaptive ambient glows, glossy multi-stop HP bars with delayed damage trails, low-HP heartbeat glow, rolling numeric counters, sliding spring tab bar (`Fight / Ball / Party / Run`), cursor-spotlight elemental Move Cards, and polished Pokéball & Party switcher cards.

@@ -2145,6 +2145,14 @@ export const App: React.FC = () => {
           onClose={() => setShowFusionLab(false)}
         />
       )}
+
+      {/* Persistent non-blocking version watermark (bottom-right across all screens) */}
+      <div
+        aria-label={`Roguemon version ${__APP_VERSION__}`}
+        className="fixed bottom-[max(0.25rem,env(safe-area-inset-bottom))] right-[max(0.5rem,env(safe-area-inset-right))] z-30 pointer-events-none select-none font-pixel text-[9px] tracking-wider text-slate-300/75 bg-slate-950/65 border border-slate-700/50 rounded px-1.5 py-0.5 backdrop-blur-xs"
+      >
+        v{__APP_VERSION__}
+      </div>
     </div>
   );
 };
